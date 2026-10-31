@@ -50,10 +50,15 @@ func toConnectError(ctx context.Context, err error) error {
 	case data.ErrorIsNoRows(err):
 		return connect.NewError(connect.CodeNotFound, msgNotFound).WithCause(err)
 	case errors.Is(err, business.ErrChainUnavailable):
-		util.Log(ctx).WithError(err).Warn("handlers -- chain unavailable")
+		// err.Error() is the business wrapper over chain.RPCError, whose text
+		// names only the operation and the redacted endpoint; the node's own
+		// message (which may embed the dial URL) is never rendered.
+		util.Log(ctx).WithFields(map[string]any{"code": connect.CodeUnavailable.String(), "error": err.Error()}).
+			Warn("handlers -- chain unavailable")
 		return connect.NewError(connect.CodeUnavailable, msgChainUnavailable).WithCause(err)
 	default:
-		util.Log(ctx).WithError(err).Error("handlers -- internal error")
+		util.Log(ctx).WithFields(map[string]any{"code": connect.CodeInternal.String(), "error": err.Error()}).
+			Error("handlers -- internal error")
 		return connect.NewError(connect.CodeInternal, msgInternal).WithCause(err)
 	}
 }

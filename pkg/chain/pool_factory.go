@@ -42,14 +42,17 @@ type FactoryBackend interface {
 // FactoryWriter is the PoolCreator over a real node and the service's signer.
 type FactoryWriter struct {
 	backend  FactoryBackend
+	endpoint string
 	signer   *Signer
 	contract *bind.BoundContract
 }
 
-// NewFactoryWriter binds the PoolFactory at factory.
-func NewFactoryWriter(backend FactoryBackend, signer *Signer, factory common.Address) *FactoryWriter {
+// NewFactoryWriter binds the PoolFactory at factory. endpoint is the redacted
+// node endpoint named in errors.
+func NewFactoryWriter(backend FactoryBackend, endpoint string, signer *Signer, factory common.Address) *FactoryWriter {
 	return &FactoryWriter{
 		backend:  backend,
+		endpoint: endpoint,
 		signer:   signer,
 		contract: bind.NewBoundContract(factory, poolFactoryABI, backend, backend, backend),
 	}
@@ -61,11 +64,11 @@ func (w *FactoryWriter) CreatePool(ctx context.Context, p CreatePoolParams) (Cre
 	tx, err := w.contract.Transact(w.signer.TransactOpts(ctx), "createPool",
 		p.MarketID, p.Leader, p.PerformanceFeeBps, p.MinLeaderSkinBps, p.MaxTvlQuote, p.RoomRef)
 	if err != nil {
-		return CreatePoolResult{}, fmt.Errorf("createPool: %w", err)
+		return CreatePoolResult{}, newRPCError("createPool", w.endpoint, err)
 	}
 	receipt, err := bind.WaitMined(ctx, w.backend, tx.Hash())
 	if err != nil {
-		return CreatePoolResult{}, fmt.Errorf("createPool %s: wait mined: %w", tx.Hash().Hex(), err)
+		return CreatePoolResult{}, newRPCError("createPool "+tx.Hash().Hex()+" wait mined", w.endpoint, err)
 	}
 	if receipt.Status != types.ReceiptStatusSuccessful {
 		return CreatePoolResult{}, fmt.Errorf("createPool %s reverted", tx.Hash().Hex())
