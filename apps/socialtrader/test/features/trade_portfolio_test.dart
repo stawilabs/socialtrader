@@ -88,5 +88,8 @@ void main() {
 
     expect(find.text('alpha-group'), findsOneWidget);
     expect(find.text('beta-group'), findsNothing, reason: 'only pools where I hold shares');
+    expect(find.textContaining('42 USDC'), findsOneWidget, reason: 'value formatted with quote decimals and symbol');
+    expect(find.textContaining('1.00%'), findsOneWidget);
+    expect(find.text('42000000'), findsNothing);
   });
 }

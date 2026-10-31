@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:socialtrader/core/format.dart';
 import 'package:socialtrader/core/theme.dart';
 import 'package:socialtrader/core/wallet/wallet_service.dart';
 import 'package:socialtrader/features/app_state.dart';
@@ -29,6 +30,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final wallet = context.watch<WalletService>();
+    final quoteSymbol = state.selectedMarket?.quoteSymbol.isNotEmpty == true
+        ? state.selectedMarket!.quoteSymbol
+        : 'quote';
+    final quoteDecimals = state.selectedMarket?.quoteDecimals ?? 6;
 
     if (!wallet.isConnected) {
       return Center(
@@ -73,8 +78,11 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             return Card(
               child: ListTile(
                 title: Text(pool?.label ?? e.key),
-                subtitle: Text('${m.shares} shares · ${(m.shareBps / 100).toStringAsFixed(2)}% of pool'),
-                trailing: Text(m.valueQuote, style: const TextStyle(fontFamily: 'monospace')),
+                subtitle: Text('${m.shares} shares · ${formatBps(m.shareBps).replaceFirst('+', '')} of pool'),
+                trailing: Text(
+                  '${formatUnits(m.valueQuote, quoteDecimals)} $quoteSymbol',
+                  style: const TextStyle(fontFamily: 'monospace'),
+                ),
                 onTap: () =>
                     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PoolScreen(address: e.key))),
               ),

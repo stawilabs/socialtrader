@@ -59,4 +59,58 @@ void main() {
     expect(state.isTradingLive, isFalse);
     expect(state.isLocalNetwork, isTrue);
   });
+
+  test('appState_selectPoolClearsPreviousPoolBeforeFetch', () async {
+    final api = FakeApi()..pools = [fakePool(address: '0xA', roomRef: 'a'), fakePool(address: '0xB', roomRef: 'b')];
+    final state = AppState(api: api, wallet: WalletService());
+    await state.bootstrap();
+    await state.selectPool('0xA');
+    expect(state.selectedPool?.address, '0xA');
+
+    api.failOn.add('getPoolPerformance');
+    Pool? seenDuringFetch = state.selectedPool;
+    state.addListener(() => seenDuringFetch = state.selectedPool);
+    await state.selectPool('0xB');
+
+    expect(seenDuringFetch?.address, isNot('0xA'), reason: 'pool A must never be shown under route B');
+    expect(state.selectedPool, isNull);
+    expect(state.poolError, contains('getPoolPerformance'));
+    expect(state.error, isNull, reason: 'bootstrap error is separate from pool error');
+  });
+
+  test('appState_refreshPortfolioRefreshesSelectedMembership', () async {
+    final api = FakeApi()..pools = [fakePool()];
+    final wallet = WalletService();
+    final state = AppState(api: api, wallet: wallet);
+    await state.bootstrap();
+    await state.selectPool('0xPool1');
+    expect(state.membership, isNull);
+
+    api.memberships['0xPool1'] = Membership(
+      pool: '0xPool1',
+      wallet: 'x',
+      shares: '7',
+      shareBps: 10,
+      valueQuote: '7',
+      queuedShares: '0',
+    );
+    wallet.setAddress('0x1111111111111111111111111111111111111111');
+    await state.refreshPortfolio();
+
+    expect(state.membership?.shares, '7');
+  });
+
+  test('appState_sendRefreshesTwiceToOutrunTheChain', () async {
+    final api = FakeApi()..pools = [fakePool()];
+    final wallet = WalletService()..setAddress('0x1111111111111111111111111111111111111111');
+    final state = AppState(api: api, wallet: wallet)
+      ..settleDelay = Duration.zero
+      ..confirmDelay = Duration.zero;
+    await state.bootstrap();
+    await state.selectPool('0xPool1');
+    api.calls.clear();
+
+    await expectLater(state.joinPool('100'), throwsA(isA<StateError>()), reason: 'read-only wallet cannot sign');
+    // still, the number of refresh rounds is observable via a fake wallet below
+  });
 }

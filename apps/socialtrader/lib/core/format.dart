@@ -23,7 +23,11 @@ String formatUnits(String raw, int decimals, {int maxFrac = 2}) {
 /// NAV per share is scaled by 1e18; show it as a plain multiplier like 1.05.
 String formatNavPerShare(String raw) => formatUnits(raw, 18, maxFrac: 4);
 
+final _digits = RegExp(r'^[0-9]+$');
+
+/// Decimal digits only (no sign, hex or fraction) and greater than zero.
 bool isPositiveWholeNumber(String s) {
-  final v = BigInt.tryParse(s.trim());
-  return v != null && v > BigInt.zero;
+  final t = s.trim();
+  if (!_digits.hasMatch(t)) return false;
+  return BigInt.parse(t) > BigInt.zero;
 }

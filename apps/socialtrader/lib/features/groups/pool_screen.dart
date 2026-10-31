@@ -36,7 +36,11 @@ class _PoolScreenState extends State<PoolScreen> {
     final state = context.watch<AppState>();
     final wallet = context.watch<WalletService>();
     final pool = state.selectedPool;
-    final market = state.markets.where((m) => m.id == pool?.marketId).firstOrNull ?? state.selectedMarket;
+    final market =
+        state.markets
+            .where((m) => m.id == pool?.marketId || m.marketId.toLowerCase() == (pool?.marketId ?? '').toLowerCase())
+            .firstOrNull ??
+        state.selectedMarket;
     final quoteSymbol = market?.quoteSymbol.isNotEmpty == true ? market!.quoteSymbol : 'quote';
     final quoteDecimals = market?.quoteDecimals ?? 6;
 
@@ -46,11 +50,20 @@ class _PoolScreenState extends State<PoolScreen> {
           ? Center(
               child: state.poolLoading
                   ? const CircularProgressIndicator()
-                  : Text(state.error ?? 'Group not found', style: const TextStyle(color: STTheme.muted)),
+                  : Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(state.poolError ?? 'Group not found', style: const TextStyle(color: STTheme.muted)),
+                    ),
             )
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
               children: [
+                if (state.poolError != null)
+                  MaterialBanner(
+                    content: Text(state.poolError!, style: const TextStyle(fontSize: 13)),
+                    backgroundColor: STTheme.red.withValues(alpha: 0.15),
+                    actions: [TextButton(onPressed: state.refreshSelectedPool, child: const Text('Retry'))],
+                  ),
                 _performance(state, pool, quoteSymbol, quoteDecimals),
                 const SizedBox(height: 12),
                 _position(context, state, wallet, pool, quoteSymbol, quoteDecimals),
@@ -132,7 +145,16 @@ class _PoolScreenState extends State<PoolScreen> {
       );
     }
     final m = state.membership;
-    if (m == null || !m.hasShares) {
+    if (m == null) {
+      // Unknown position (fetch failed or pending): never present this as "no shares".
+      return const Card(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Your position could not be loaded. Retry above.', style: TextStyle(color: STTheme.muted)),
+        ),
+      );
+    }
+    if (!m.hasShares) {
       return JoinCard(quoteSymbol: quoteSymbol, quoteDecimals: quoteDecimals);
     }
     final pct = formatBps(m.shareBps).replaceFirst('+', '');

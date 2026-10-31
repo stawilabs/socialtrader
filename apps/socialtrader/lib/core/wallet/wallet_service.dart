@@ -47,8 +47,14 @@ class WalletService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// True when this platform can sign (web with an injected provider). Elsewhere the address is read-only.
+  bool get canSign => kIsWeb;
+
   Future<String> sendPrepared(PreparedTx tx) async {
     if (!isConnected) throw StateError('Wallet not connected');
+    if (!canSign) {
+      throw StateError('This wallet is read-only here. Sign on the web app with an injected wallet.');
+    }
     final hash = await platformSendTransaction(
       from: address!,
       to: tx.to,

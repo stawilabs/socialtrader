@@ -8,7 +8,15 @@ class FakeApi implements SocialTraderApi {
     version: 'test',
     network: 'sonic-testnet',
     markets: [
-      Market.fromJson({'id': 'S_USDC', 'symbol': 'S/USDC', 'order_book': '0xbook'}),
+      Market.fromJson({
+        'id': 'S_USDC',
+        'symbol': 'S/USDC',
+        'order_book': '0xbook',
+        'base_symbol': 'wS',
+        'quote_symbol': 'USDC',
+        'base_decimals': 18,
+        'quote_decimals': 6,
+      }),
     ],
     canCreatePool: false,
   );
@@ -18,6 +26,9 @@ class FakeApi implements SocialTraderApi {
   BookSnapshot bookSnapshot = BookSnapshot(bids: [], asks: []);
   Map<String, VaultBalance> balances = {};
   Object? failWith;
+
+  /// Method names (e.g. 'getMembership') that throw [failWith] or a generic error.
+  final Set<String> failOn = {};
   final List<String> calls = [];
   final List<LeaderOrderRequest> leaderOrders = [];
   final List<Map<String, String>> deposits = [];
@@ -26,6 +37,7 @@ class FakeApi implements SocialTraderApi {
   T _ok<T>(String name, T v) {
     calls.add(name);
     if (failWith != null) throw failWith!;
+    if (failOn.contains(name)) throw Exception('$name failed');
     return v;
   }
 
@@ -38,7 +50,11 @@ class FakeApi implements SocialTraderApi {
   @override
   Future<List<Pool>> listPools() async => _ok('listPools', pools);
   @override
-  Future<Pool> getPool(String address) async => _ok('getPool', pools.firstWhere((p) => p.address == address));
+  Future<Pool> getPool(String address) async {
+    final found = pools.where((p) => p.address == address).firstOrNull;
+    return _ok('getPool', found ?? (throw Exception('getPool failed: unknown pool $address')));
+  }
+
   @override
   Future<Membership> getMembership(String pool, String wallet) async => _ok(
     'getMembership',

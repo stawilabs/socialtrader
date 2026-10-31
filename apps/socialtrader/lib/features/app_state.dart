@@ -23,6 +23,14 @@ class AppState extends ChangeNotifier {
   Membership? membership;
   bool poolLoading = false;
 
+  /// Error from the last pool fetch; separate from [error] (bootstrap) so one never hides the other.
+  String? poolError;
+  int _poolRequest = 0;
+
+  /// Wait after a transaction hash before the first refresh, then again before a confirming refresh.
+  Duration settleDelay = const Duration(milliseconds: 1200);
+  Duration confirmDelay = const Duration(seconds: 3);
+
   Map<String, VaultBalance> balances = {};
   Map<String, Membership> myMemberships = {};
   String activityLog = '';
@@ -80,21 +88,38 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> selectPool(String address) async {
+    final req = ++_poolRequest;
+    final sameAddress = selectedPool?.address.toLowerCase() == address.toLowerCase();
+    if (!sameAddress) {
+      // Never show the previous pool's data (or its join target) under the new route.
+      selectedPool = null;
+      performance = null;
+      membership = null;
+    }
     poolLoading = true;
-    error = null;
+    poolError = null;
     notifyListeners();
     try {
-      selectedPool =
+      final pool =
           pools.where((p) => p.address.toLowerCase() == address.toLowerCase()).firstOrNull ??
           await api.getPool(address);
-      performance = await api.getPoolPerformance(selectedPool!.address);
-      performances[selectedPool!.address] = performance!;
-      membership = wallet.isConnected ? await api.getMembership(selectedPool!.address, wallet.address!) : null;
+      final perf = await api.getPoolPerformance(pool.address);
+      final mem = wallet.isConnected ? await api.getMembership(pool.address, wallet.address!) : null;
+      if (req != _poolRequest) return; // superseded by a newer selection
+      selectedPool = pool;
+      performance = perf;
+      performances[pool.address] = perf;
+      membership = mem;
     } catch (e) {
-      error = e.toString();
+      if (req != _poolRequest) return;
+      poolError = e.toString();
+      membership = null; // unknown, never \"no shares\"
+      if (!sameAddress) selectedPool = null;
     } finally {
-      poolLoading = false;
-      notifyListeners();
+      if (req == _poolRequest) {
+        poolLoading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -137,6 +162,15 @@ class AppState extends ChangeNotifier {
       }
     }
     myMemberships = mine;
+    final sel = selectedPool;
+    if (sel != null) {
+      try {
+        membership = await api.getMembership(sel.address, addr);
+        poolError = null;
+      } catch (e) {
+        poolError = e.toString();
+      }
+    }
     notifyListeners();
   }
 
@@ -160,8 +194,16 @@ class AppState extends ChangeNotifier {
     log(tx.description);
     final hash = await wallet.sendPrepared(tx);
     log('tx $hash');
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await Future<void>.delayed(settleDelay);
     return hash;
+  }
+
+  /// A hash only means "submitted": refresh now, then once more after [confirmDelay] so the UI
+  /// catches up with the chain without the user pulling to refresh.
+  Future<void> _afterTx(Future<void> Function() refresh) async {
+    await refresh();
+    if (confirmDelay > Duration.zero) await Future<void>.delayed(confirmDelay);
+    await refresh();
   }
 
   /// Direct trading and vault intents (approve, deposit, withdraw, claim_to_free, place_limit, place_ioc, cancel, mint).
@@ -172,8 +214,10 @@ class AppState extends ChangeNotifier {
       p.putIfAbsent('market', () => marketId);
     }
     final hash = await _send(await api.prepareTx(intent, p));
-    await refreshBook();
-    await refreshPortfolio();
+    await _afterTx(() async {
+      await refreshBook();
+      await refreshPortfolio();
+    });
     return hash;
   }
 
@@ -183,8 +227,10 @@ class AppState extends ChangeNotifier {
     if (pool == null || me == null) throw StateError('Connect a wallet and open a group first');
     log('JOIN ${pool.label} with $assets…');
     final hash = await _send(await api.preparePoolDeposit(pool: pool.address, assets: assets, receiver: me));
-    await refreshSelectedPool();
-    await refreshPortfolio();
+    await _afterTx(() async {
+      await refreshSelectedPool();
+      await refreshPortfolio();
+    });
     return hash;
   }
 
@@ -194,16 +240,20 @@ class AppState extends ChangeNotifier {
     if (pool == null || me == null) throw StateError('Connect a wallet and open a group first');
     log('REDEEM $shares shares of ${pool.label}…');
     final hash = await _send(await api.preparePoolRedeem(pool: pool.address, shares: shares, receiver: me));
-    await refreshSelectedPool();
-    await refreshPortfolio();
+    await _afterTx(() async {
+      await refreshSelectedPool();
+      await refreshPortfolio();
+    });
     return hash;
   }
 
   Future<String> leaderOrder(LeaderOrderRequest request) async {
     log('LEADER ${request.kind.name}…');
     final hash = await _send(await api.prepareLeaderOrder(request));
-    await refreshBook();
-    await refreshSelectedPool();
+    await _afterTx(() async {
+      await refreshBook();
+      await refreshSelectedPool();
+    });
     return hash;
   }
 }
