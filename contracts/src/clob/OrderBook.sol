@@ -12,6 +12,10 @@ import {IFeatureGate} from "../interfaces/IFeatureGate.sol";
 /// @dev Price is quote raw units per 1e18 base units, quantized to market priceTick.
 ///      Maker proceeds land in vault claimable (lazy claim). Taker receives free balances eagerly.
 ///      Taker buy fees are paid on top of notional (reserved extra); maker fee reduces maker proceeds.
+///      Work per transaction is bounded: at most `maxLevelsPerTx` fills happen in one call. An IOC returns
+///      the unfilled remainder; a limit order that would still cross after the cap reverts FillCapReached.
+///      A maker remainder whose notional rounds to zero quote units is cancelled (reserve released) so a
+///      level can never be bricked by dust.
 contract OrderBook is ReentrancyGuard {
     uint256 public constant PRICE_SCALE = 1e18;
     bytes32 public constant FEATURE_MATCHING = keccak256("FEATURE_MATCHING");
@@ -30,7 +34,10 @@ contract OrderBook is ReentrancyGuard {
         uint128 price; // quote per 1e18 base
         uint128 baseRemaining;
         uint64 next; // next order at same price (FIFO)
+        uint64 prev; // previous order at same price (O(1) cancel)
         bool active;
+        /// @dev Exact quote still reserved in the vault for a resting bid (tracks per-fill rounding).
+        uint256 quoteReserved;
     }
 
     struct Level {
@@ -107,6 +114,7 @@ contract OrderBook is ReentrancyGuard {
     error Unauthorized();
     error BadTick();
     error FillNotPrunable();
+    error FillCapReached();
 
     modifier onlyAdmin() {
         if (msg.sender != admin) revert Unauthorized();
@@ -176,27 +184,41 @@ contract OrderBook is ReentrancyGuard {
         _requireMatchingEnabled();
 
         uint128 remaining = baseAmount;
-        if (!m.matchingPaused) {
-            remaining = _match(isBid, price, remaining, m.maxLevelsPerTx);
-        }
-
-        if (remaining == 0) {
-            return 0; // fully matched as taker
+        if (m.matchingPaused) {
+            // A paused market may accept resting liquidity but must never build a crossed book.
+            if (_crosses(isBid, price)) revert MatchingIsPaused();
+        } else {
+            bool capHit;
+            (remaining, capHit) = _match(isBid, price, remaining, m.maxLevelsPerTx);
+            if (remaining == 0) {
+                return 0; // fully matched as taker
+            }
+            // Still marketable after the fill cap: resting would cross the book, so refuse instead.
+            if (capHit && _crosses(isBid, price)) revert FillCapReached();
         }
 
         if (openOrderCount >= m.maxOpenOrdersGlobal) revert BookFull();
         if (openOrdersOf[msg.sender] >= m.maxOpenOrdersPerUser) revert TooManyOpenOrders();
 
-        uint256 quoteLocked = _quoteFor(remaining, price);
+        uint256 quoteLocked = 0;
         if (isBid) {
+            quoteLocked = _quoteFor(remaining, price);
             vault.reserve(msg.sender, quote, quoteLocked);
         } else {
             vault.reserve(msg.sender, base, remaining);
         }
 
         orderId = nextOrderId++;
-        orders[orderId] =
-            Order({trader: msg.sender, isBid: isBid, price: price, baseRemaining: remaining, next: 0, active: true});
+        orders[orderId] = Order({
+            trader: msg.sender,
+            isBid: isBid,
+            price: price,
+            baseRemaining: remaining,
+            next: 0,
+            prev: 0,
+            active: true,
+            quoteReserved: quoteLocked
+        });
         _enqueue(isBid, price, orderId, remaining);
         openOrderCount++;
         openOrdersOf[msg.sender]++;
@@ -219,7 +241,7 @@ contract OrderBook is ReentrancyGuard {
         }
 
         uint256 fillBefore = nextFillId;
-        uint128 remaining = _match(isBuy, limitPrice, baseAmount, maxLevels);
+        (uint128 remaining,) = _match(isBuy, limitPrice, baseAmount, maxLevels);
         filledBase = baseAmount - remaining;
         if (filledBase > 0) {
             firstFillId = fillBefore;
@@ -232,22 +254,28 @@ contract OrderBook is ReentrancyGuard {
         if (!o.active) revert OrderInactive();
         if (o.trader != msg.sender) revert NotOrderOwner();
 
+        _cancelOrder(orderId, o);
+    }
+
+    /// @dev Removes a resting order from its level and releases exactly what it still has reserved.
+    function _cancelOrder(uint64 orderId, Order storage o) internal {
         uint128 remaining = o.baseRemaining;
         bool isBid = o.isBid;
         uint128 price = o.price;
+        address trader = o.trader;
+        uint256 quoteLeft = o.quoteReserved;
 
         _dequeue(isBid, price, orderId, remaining);
         o.active = false;
         o.baseRemaining = 0;
+        o.quoteReserved = 0;
         openOrderCount--;
-        openOrdersOf[msg.sender]--;
+        openOrdersOf[trader]--;
 
-        if (remaining > 0) {
-            if (isBid) {
-                vault.release(msg.sender, quote, _quoteFor(remaining, price));
-            } else {
-                vault.release(msg.sender, base, remaining);
-            }
+        if (isBid) {
+            if (quoteLeft > 0) vault.release(trader, quote, quoteLeft);
+        } else if (remaining > 0) {
+            vault.release(trader, base, remaining);
         }
 
         emit OrderCanceled(marketId, orderId, remaining);
@@ -336,16 +364,35 @@ contract OrderBook is ReentrancyGuard {
         return (uint256(baseAmount) * uint256(price)) / PRICE_SCALE;
     }
 
-    function _match(bool takerIsBuy, uint128 limitPrice, uint128 remaining, uint8 maxLevels)
+    /// @dev True when an order at `price` would trade against the opposite side right now.
+    function _crosses(bool isBid, uint128 price) internal view returns (bool) {
+        if (isBid) return bestAsk != 0 && bestAsk <= price;
+        return bestBid != 0 && bestBid >= price;
+    }
+
+    /// @dev Price-time matching bounded to `maxFills` fills. Returns the unfilled base and whether the cap stopped it.
+    function _match(bool takerIsBuy, uint128 limitPrice, uint128 remaining, uint8 maxFills)
         internal
-        returns (uint128)
+        returns (uint128, bool capHit)
     {
-        uint8 levels = 0;
-        while (remaining > 0 && levels < maxLevels) {
+        uint8 fills = 0;
+        // Self-trade prevention rotates own orders to the tail of a level. When the rotated order comes back
+        // to the head without any other fill in between, only own orders remain at that level: stop.
+        uint64 ownCycleStart = 0;
+        uint128 cyclePrice = 0;
+        while (remaining > 0) {
+            if (fills >= maxFills) {
+                capHit = true;
+                break;
+            }
             uint128 makePrice = takerIsBuy ? bestAsk : bestBid;
             if (makePrice == 0) break;
             if (takerIsBuy && makePrice > limitPrice) break;
             if (!takerIsBuy && makePrice < limitPrice) break;
+            if (makePrice != cyclePrice) {
+                cyclePrice = makePrice;
+                ownCycleStart = 0;
+            }
 
             Level storage lvl = takerIsBuy ? askLevels[makePrice] : bidLevels[makePrice];
             if (!lvl.exists || lvl.head == 0) {
@@ -356,17 +403,24 @@ contract OrderBook is ReentrancyGuard {
             uint64 oid = lvl.head;
             Order storage makerOrder = orders[oid];
             if (!makerOrder.active) {
+                // Defensive: never expected with O(1) dequeue, but keep the list consistent.
                 lvl.head = makerOrder.next;
+                if (lvl.head != 0) orders[lvl.head].prev = 0;
+                else lvl.tail = 0;
                 continue;
             }
 
-            // Self-trade prevention: rotate own orders to tail; if alone at level, stop.
             if (makerOrder.trader == msg.sender) {
-                if (makerOrder.next == 0) {
-                    break;
+                if (makerOrder.next == 0 || oid == ownCycleStart) {
+                    break; // alone at level, or we have cycled through every remaining (own) order
                 }
-                lvl.head = makerOrder.next;
+                if (ownCycleStart == 0) ownCycleStart = oid;
+                // rotate head -> tail
+                uint64 nxt = makerOrder.next;
+                lvl.head = nxt;
+                orders[nxt].prev = 0;
                 orders[lvl.tail].next = oid;
+                makerOrder.prev = lvl.tail;
                 makerOrder.next = 0;
                 lvl.tail = oid;
                 continue;
@@ -374,83 +428,103 @@ contract OrderBook is ReentrancyGuard {
 
             uint128 tradeBase = remaining < makerOrder.baseRemaining ? remaining : makerOrder.baseRemaining;
             uint256 quoteAmt = _quoteFor(tradeBase, makePrice);
-            (uint256 takerFee, uint256 makerFee) = feeRouter.quoteFees(marketId, quoteAmt);
-            if (makerFee > quoteAmt) {
-                makerFee = quoteAmt;
+            if (quoteAmt == 0) {
+                // Maker remainder is dust (rounds to zero quote): cancel it so the level stays tradeable.
+                _cancelOrder(oid, makerOrder);
+                continue;
             }
-            // Cap pathological fee configs so settle never reverts mid-match unexpectedly
-            if (takerFee > quoteAmt) {
-                takerFee = quoteAmt;
-            }
-
-            // Reserve taker funds: buy pays notional + takerFee; sell locks base only.
-            if (takerIsBuy) {
-                vault.reserve(msg.sender, quote, quoteAmt + takerFee);
-            } else {
-                vault.reserve(msg.sender, base, tradeBase);
-            }
-
-            vault.settleFill(
-                makerOrder.trader,
-                msg.sender,
-                base,
-                quote,
-                tradeBase,
-                quoteAmt,
-                takerIsBuy,
-                takerFee,
-                makerFee,
-                address(feeRouter),
-                marketId
-            );
-
-            makerOrder.baseRemaining -= tradeBase;
+            _executeFill(oid, makerOrder, makePrice, tradeBase, quoteAmt, takerIsBuy);
             lvl.totalBase -= tradeBase;
             remaining -= tradeBase;
-            lastTradePrice = makePrice;
-
-            uint256 fillId = nextFillId++;
-            emit OrderMatched(
-                marketId,
-                fillId,
-                makerOrder.trader,
-                msg.sender,
-                oid,
-                takerIsBuy,
-                makePrice,
-                tradeBase,
-                quoteAmt,
-                takerFee,
-                makerFee
-            );
-
-            if (fillCommitmentsEnabled) {
-                // Attest strategy trader (maker when resting; for copy L3 both roles may use vault ids)
-                address attested = makerOrder.trader;
-                bytes32 commit = keccak256(
-                    abi.encode(
-                        fillId, marketId, attested, !takerIsBuy, makePrice, tradeBase, block.timestamp, block.number
-                    )
-                );
-                fillCommit[fillId] = commit;
-                fillTimestamp[fillId] = uint64(block.timestamp);
-                emit FillCommitment(fillId, commit, attested, uint64(block.timestamp));
-            }
+            fills++;
+            ownCycleStart = 0;
 
             if (makerOrder.baseRemaining == 0) {
+                // Fully filled maker: release any rounding dust still reserved and drop it from the level.
+                if (makerOrder.quoteReserved > 0) {
+                    vault.release(makerOrder.trader, quote, makerOrder.quoteReserved);
+                    makerOrder.quoteReserved = 0;
+                }
                 makerOrder.active = false;
                 lvl.head = makerOrder.next;
+                if (lvl.head != 0) orders[lvl.head].prev = 0;
                 openOrderCount--;
                 openOrdersOf[makerOrder.trader]--;
                 if (lvl.head == 0) {
                     lvl.tail = 0;
                     lvl.totalBase = 0;
                     _removeEmptyLevel(takerIsBuy, makePrice);
-                    levels++;
                 }
             }
         }
-        return remaining;
+        return (remaining, capHit);
+    }
+
+    /// @dev Reserve taker funds, settle one fill in the vault, update maker bookkeeping and emit events.
+    function _executeFill(
+        uint64 oid,
+        Order storage makerOrder,
+        uint128 makePrice,
+        uint128 tradeBase,
+        uint256 quoteAmt,
+        bool takerIsBuy
+    ) internal {
+        (uint256 takerFee, uint256 makerFee) = feeRouter.quoteFees(marketId, quoteAmt);
+        if (makerFee > quoteAmt) makerFee = quoteAmt;
+        if (takerFee > quoteAmt) takerFee = quoteAmt;
+
+        // Reserve taker funds: buy pays notional + takerFee; sell locks base only.
+        if (takerIsBuy) {
+            vault.reserve(msg.sender, quote, quoteAmt + takerFee);
+        } else {
+            vault.reserve(msg.sender, base, tradeBase);
+        }
+
+        vault.settleFill(
+            makerOrder.trader,
+            msg.sender,
+            base,
+            quote,
+            tradeBase,
+            quoteAmt,
+            takerIsBuy,
+            takerFee,
+            makerFee,
+            address(feeRouter),
+            marketId
+        );
+
+        makerOrder.baseRemaining -= tradeBase;
+        if (!takerIsBuy) {
+            // maker is a bid: its reserved quote shrank by exactly quoteAmt
+            makerOrder.quoteReserved -= quoteAmt;
+        }
+        lastTradePrice = makePrice;
+
+        uint256 fillId = nextFillId++;
+        emit OrderMatched(
+            marketId,
+            fillId,
+            makerOrder.trader,
+            msg.sender,
+            oid,
+            takerIsBuy,
+            makePrice,
+            tradeBase,
+            quoteAmt,
+            takerFee,
+            makerFee
+        );
+
+        if (fillCommitmentsEnabled) {
+            address attested = makerOrder.trader;
+            bytes32 commit = keccak256(
+                abi.encode(fillId, marketId, attested, !takerIsBuy, makePrice, tradeBase, block.timestamp, block.number)
+            );
+            fillCommit[fillId] = commit;
+            fillTimestamp[fillId] = uint64(block.timestamp);
+            emit FillCommitment(fillId, commit, attested, uint64(block.timestamp));
+        }
     }
 
     function _enqueue(bool isBid, uint128 price, uint64 orderId, uint128 baseAmount) internal {
@@ -462,32 +536,29 @@ contract OrderBook is ReentrancyGuard {
             lvl.totalBase = baseAmount;
             _insertPrice(isBid, price);
         } else {
-            orders[lvl.tail].next = orderId;
+            uint64 tail = lvl.tail;
+            orders[tail].next = orderId;
+            orders[orderId].prev = tail;
             lvl.tail = orderId;
             lvl.totalBase += baseAmount;
         }
     }
 
+    /// @dev O(1) unlink using the doubly linked level list.
     function _dequeue(bool isBid, uint128 price, uint64 orderId, uint128 baseAmount) internal {
         Level storage lvl = isBid ? bidLevels[price] : askLevels[price];
         if (!lvl.exists) return;
 
-        if (lvl.head == orderId) {
-            lvl.head = orders[orderId].next;
-            if (lvl.head == 0) lvl.tail = 0;
-        } else {
-            uint64 prev = lvl.head;
-            // Cap walk to prevent unbounded grief within a single cancel (level depth is open-order bounded)
-            uint256 guard = 0;
-            while (prev != 0 && orders[prev].next != orderId && guard < 512) {
-                prev = orders[prev].next;
-                guard++;
-            }
-            if (prev != 0 && orders[prev].next == orderId) {
-                orders[prev].next = orders[orderId].next;
-                if (lvl.tail == orderId) lvl.tail = prev;
-            }
-        }
+        Order storage o = orders[orderId];
+        uint64 prev = o.prev;
+        uint64 next = o.next;
+        if (prev != 0) orders[prev].next = next;
+        else lvl.head = next;
+        if (next != 0) orders[next].prev = prev;
+        else lvl.tail = prev;
+        o.next = 0;
+        o.prev = 0;
+
         if (baseAmount > lvl.totalBase) {
             lvl.totalBase = 0;
         } else {

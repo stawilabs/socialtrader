@@ -235,11 +235,12 @@ contract OrderBookTest is Test {
 
         vm.prank(alice);
         book.placeLimit(false, PRICE_2, 1e18);
+        // A bid below the best ask rests; a marketable bid is refused (see OrderBookHardening.t.sol).
         vm.prank(bob);
-        uint64 id = book.placeLimit(true, PRICE_2, 1e18);
+        uint64 id = book.placeLimit(true, PRICE_1, 1e18);
         assertTrue(id > 0);
         assertEq(book.levelDepth(false, PRICE_2), 1e18);
-        assertEq(book.levelDepth(true, PRICE_2), 1e18);
+        assertEq(book.levelDepth(true, PRICE_1), 1e18);
     }
 
     function test_topOfBook() public {

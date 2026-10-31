@@ -16,6 +16,7 @@ contract MarketRegistry is AccessControl {
         uint256 minNotional; // quote token raw units
         uint16 maxOpenOrdersPerUser;
         uint32 maxOpenOrdersGlobal;
+        /// @notice Maximum fills a single order may execute in one transaction (bounds gas; IOC returns the rest).
         uint8 maxLevelsPerTx;
         /// @notice Minimum price increment in quote-per-1e18-base units (0 = any price allowed).
         uint128 priceTick;
