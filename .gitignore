@@ -40,3 +40,6 @@ apps/web/dist/
 *.log
 tmp/
 WORK_STATE.md
+
+# Build tooling
+.tmp/

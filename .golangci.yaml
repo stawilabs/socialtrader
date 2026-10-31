@@ -1,0 +1,18 @@
+version: "2"
+
+formatters:
+  enable:
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/stawilabs/socialtrader
+
+linters:
+  default: standard
+  exclusions:
+    generated: lax
+    paths:
+      - gen/
+      - contracts/
+      - services/

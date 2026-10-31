@@ -1,79 +1,75 @@
-.PHONY: help up down contracts-test contracts-build test-go test-go-race test lint fmt openapi-validate e2e-smoke e2e-revenue ci mvp anvil-deploy website website-build website-serve website-sync-docs
+# Service-specific configuration
+SERVICE_NAME := socialtrader
+APP_DIRS     := apps/default
+HAS_UI       := false
 
 export PATH := $(HOME)/.foundry/bin:$(PATH)
 
-ROOT := $(shell pwd)
+ROOT      := $(shell pwd)
 CONTRACTS := $(ROOT)/contracts
-API := $(ROOT)/services/api
 
-help:
-	@echo "SocialTrader targets:"
-	@echo "  make test / ci       - Full test gate"
-	@echo "  make contracts-test  - Foundry (unit + e2e + invariant)"
-	@echo "  make test-go-race    - Go tests with -race"
-	@echo "  make website         - Build Hugo marketing site → website/public"
-	@echo "  make website-serve   - Hugo dev server :1313"
-	@echo "  make mvp             - Anvil + deploy + API (user onboarding)"
-	@echo "  make anvil-deploy    - Deploy LP-1.0 to local anvil only"
+# Bootstrap: download shared Makefile.common if missing
+ifeq (,$(wildcard .tmp/Makefile.common))
+  $(shell mkdir -p .tmp && curl -sSfL https://raw.githubusercontent.com/antinvestor/common/main/Makefile.common -o .tmp/Makefile.common)
+endif
 
-up:
+include .tmp/Makefile.common
+
+# ------------------------------------------------------------------------------
+# SocialTrader additions: contracts, race tests, e2e, website
+# ------------------------------------------------------------------------------
+
+.PHONY: up
+up: ## Start local Postgres
 	docker compose -f deploy/compose/docker-compose.yml up -d
 
-down:
+.PHONY: down
+down: ## Stop local Postgres and drop its volume
 	docker compose -f deploy/compose/docker-compose.yml down -v
 
-contracts-build:
+.PHONY: contracts-build
+contracts-build: ## Build contracts with Foundry
 	cd $(CONTRACTS) && forge build
 
-contracts-test:
+.PHONY: contracts-test
+contracts-test: ## Foundry (unit + e2e + invariant)
 	cd $(CONTRACTS) && forge test -vv
 
-contracts-test-invariant:
+.PHONY: contracts-test-invariant
+contracts-test-invariant: ## Foundry invariant tests only
 	cd $(CONTRACTS) && forge test --match-path 'test/invariants/*' -vv
 
-test-go:
-	cd $(API) && go test ./... -count=1
-
-test-go-race:
-	cd $(API) && go test ./... -race -count=1
-
-test: contracts-test test-go
-
-lint:
-	cd $(API) && go vet ./...
+.PHONY: contracts-lint
+contracts-lint: ## forge fmt --check
 	cd $(CONTRACTS) && forge fmt --check
 
-fmt:
-	cd $(API) && gofmt -w .
-	cd $(CONTRACTS) && forge fmt
+.PHONY: test-race
+test-race: ## Go tests with -race (CI)
+	TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT=$(TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT) \
+	$(GO) test ./... -race -count=1 -p 1
 
-openapi-validate:
-	@test -f $(API)/openapi/openapi.yaml
-	@echo "openapi.yaml present"
+.PHONY: vulncheck
+vulncheck: ## govulncheck over the Go module
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
-anvil-deploy:
+.PHONY: openapi-validate
+openapi-validate: ## Validate the buf-generated OpenAPI spec exists and parses
+	@test -f apps/default/spec/socialtrader.openapi.yaml
+	@$(GO) run ./tools/openapi-validate apps/default/spec/socialtrader.openapi.yaml
+
+.PHONY: anvil-deploy
+anvil-deploy: ## Deploy LP-1.0 to local anvil only
 	@bash -c 'curl -s -X POST http://127.0.0.1:8545 -H "content-type: application/json" --data "{\"jsonrpc\":\"2.0\",\"method\":\"eth_chainId\",\"params\":[],\"id\":1}" | grep -q result || (anvil --port 8545 --chain-id 31337 > $(ROOT)/.anvil.log 2>&1 & echo $$! > $(ROOT)/.anvil.pid; sleep 2)'
 	cd $(CONTRACTS) && forge script script/DeployLP1.s.sol:DeployLP1 \
 		--rpc-url http://127.0.0.1:8545 \
 		--private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 \
 		--broadcast -vv
 
-mvp: anvil-deploy
-	@echo "Addresses: $(CONTRACTS)/deployments/local/addresses.json"
-	@echo "Start API: cd services/api && ADDRESSES_FILE=../../contracts/deployments/local/addresses.json RPC_URL=http://127.0.0.1:8545 MARKETING_DIR=../../website/public go run ./cmd/api"
-	@echo "Marketing: make website && open http://127.0.0.1:8080/www/"
-	@echo "App: cd apps/socialtrader && flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8080"
-
-e2e-smoke:
-	@curl -sf http://127.0.0.1:8080/healthz >/dev/null
-	@curl -sf http://127.0.0.1:8080/v1/markets >/dev/null
-	@curl -sf http://127.0.0.1:8080/v1/markets/S_USDC/book >/dev/null
-	@curl -sf http://127.0.0.1:8080/v1/agent >/dev/null
-	@echo "e2e-smoke API OK"
-
-e2e-revenue:
+.PHONY: e2e-revenue
+e2e-revenue: ## Anvil + deploy + trade + service assertions
 	bash scripts/e2e-revenue.sh
 
+.PHONY: website-sync-docs
 website-sync-docs:
 	@mkdir -p website/content/docs
 	@for pair in \
@@ -94,15 +90,14 @@ website-sync-docs:
 	done
 	@echo "Synced docs → website/content/docs/"
 
-# Note: target name "website-build" avoids clashing with the website/ directory.
-website-build: website-sync-docs
+.PHONY: website-build
+website-build: website-sync-docs ## Build Hugo marketing site → website/public
 	cd $(ROOT)/website && hugo --minify
-	@echo "Built website/public"
 
-website: website-build
-
-website-serve: website-sync-docs
+.PHONY: website-serve
+website-serve: website-sync-docs ## Hugo dev server :1313
 	cd $(ROOT)/website && hugo server -D --bind 0.0.0.0 --baseURL http://127.0.0.1:1313/
 
-ci: lint contracts-test test-go-race openapi-validate website-build
+.PHONY: ci
+ci: lint contracts-lint contracts-test test-race openapi-validate ## Full CI gate
 	@echo "CI gate passed"
