@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {AssetVault} from "../vault/AssetVault.sol";
@@ -142,15 +143,44 @@ contract StrategyPool is IStrategyPool, ReentrancyGuard {
     }
 
     // -------------------------------------------------------------------------
-    // Member paths (implemented in later tasks)
+    // Member paths
     // -------------------------------------------------------------------------
 
-    function deposit(uint256, address) external virtual returns (uint256) {
-        revert InvalidParams();
+    function deposit(uint256 assets, address receiver) external nonReentrant returns (uint256) {
+        return _deposit(assets, receiver);
     }
 
-    function depositWithPermit(uint256, address, uint256, uint8, bytes32, bytes32) external virtual returns (uint256) {
-        revert InvalidParams();
+    /// @dev EIP-2612 permit then deposit. The permit is best-effort: if it was already consumed
+    ///      (front-run) the allowance path still works, so a griefer cannot block a join.
+    function depositWithPermit(uint256 assets, address receiver, uint256 deadline, uint8 v, bytes32 r, bytes32 s)
+        external
+        nonReentrant
+        returns (uint256)
+    {
+        try IERC20Permit(quote).permit(msg.sender, address(this), assets, deadline, v, r, s) {} catch {}
+        return _deposit(assets, receiver);
+    }
+
+    function _deposit(uint256 assets, address receiver) internal returns (uint256 minted) {
+        _requireLive();
+        if (assets == 0) revert ZeroAmount();
+        if (receiver == address(0)) revert ZeroAddress();
+
+        uint256 navBefore = nav();
+        if (maxTvlQuote != 0 && navBefore + assets > maxTvlQuote) revert TvlCapExceeded();
+        minted = totalShares == 0 ? assets : assets * totalShares / navBefore;
+        if (minted == 0) revert ZeroShares();
+
+        IERC20(quote).safeTransferFrom(msg.sender, address(this), assets);
+        IERC20(quote).forceApprove(address(vault), assets);
+        vault.deposit(quote, assets);
+
+        if (totalShares == 0) hwmNavPerShare = SHARE_SCALE;
+        totalShares += minted;
+        shares[receiver] += minted;
+        _checkLeaderSkin();
+
+        emit Deposited(receiver, msg.sender, assets, minted, navPerShare());
     }
 
     function redeem(uint256, address) external virtual returns (uint256) {
@@ -163,5 +193,93 @@ contract StrategyPool is IStrategyPool, ReentrancyGuard {
 
     function cancelQueued(uint256) external virtual {
         revert InvalidParams();
+    }
+
+    // -------------------------------------------------------------------------
+    // Leader trading: the pool is the trader on the book
+    // -------------------------------------------------------------------------
+
+    function placeLimit(bool isBid, uint128 price, uint128 baseAmount) external onlyLeader returns (uint64 orderId) {
+        _requireNotPaused();
+        orderId = book.placeLimit(isBid, price, baseAmount);
+        emit LeaderOrder(orderId, isBid, price, baseAmount, false);
+    }
+
+    function placeLimitHinted(bool isBid, uint128 price, uint128 baseAmount, uint128 hintPrice)
+        external
+        onlyLeader
+        returns (uint64 orderId)
+    {
+        _requireNotPaused();
+        orderId = book.placeLimitHinted(isBid, price, baseAmount, hintPrice);
+        emit LeaderOrder(orderId, isBid, price, baseAmount, false);
+    }
+
+    function placeIoc(bool isBuy, uint128 limitPrice, uint128 baseAmount, uint8 maxLevels)
+        external
+        onlyLeader
+        returns (uint128 filledBase)
+    {
+        _requireNotPaused();
+        (filledBase,,) = book.placeIoc(isBuy, limitPrice, baseAmount, maxLevels);
+        emit LeaderOrder(0, isBuy, limitPrice, filledBase, true);
+    }
+
+    function cancel(uint64 orderId) external onlyLeader {
+        book.cancel(orderId);
+    }
+
+    function claimToFree(address token, uint256 amount) external onlyLeader {
+        vault.claimToFree(token, amount);
+    }
+
+    // -------------------------------------------------------------------------
+    // Admin (governance)
+    // -------------------------------------------------------------------------
+
+    function setPaused(bool p) external onlyAdmin {
+        paused = p;
+        emit PausedSet(p);
+    }
+
+    function setMaxTvlQuote(uint256 cap) external onlyAdmin {
+        maxTvlQuote = cap;
+        emit MaxTvlSet(cap);
+    }
+
+    /// @dev Before anyone holds shares any value up to the cap is fine; once live the fee may only go down.
+    function setPerformanceFeeBps(uint16 bps) external onlyAdmin {
+        if (bps > MAX_PERFORMANCE_FEE_BPS) revert FeeTooHigh();
+        if (totalShares > 0 && bps > performanceFeeBps) revert FeeTooHigh();
+        performanceFeeBps = bps;
+        emit PerformanceFeeSet(bps);
+    }
+
+    function replaceLeader(address newLeader) external onlyAdmin {
+        if (newLeader == address(0)) revert ZeroAddress();
+        if (!paused) revert NotPaused();
+        address old = leader;
+        leader = newLeader;
+        emit LeaderReplaced(old, newLeader);
+    }
+
+    // -------------------------------------------------------------------------
+    // Internal guards
+    // -------------------------------------------------------------------------
+
+    function _requireNotPaused() internal view {
+        if (paused) revert Paused();
+    }
+
+    function _requireLive() internal view {
+        if (!featureGate.enabled(FEATURE_STRATEGY_POOL)) revert FeatureDisabled();
+        _requireNotPaused();
+    }
+
+    /// @dev The leader must keep at least minLeaderSkinBps of all shares while anyone else holds shares.
+    function _checkLeaderSkin() internal view {
+        if (minLeaderSkinBps == 0 || totalShares == 0) return;
+        if (shares[leader] == totalShares) return;
+        if (shares[leader] * 10_000 < uint256(minLeaderSkinBps) * totalShares) revert LeaderSkinTooLow();
     }
 }

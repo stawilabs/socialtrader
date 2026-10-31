@@ -17,14 +17,21 @@ contract DeployLP1Test is Test {
     address internal treasury = makeAddr("treasury");
 
     function _deploy(bool useTimelock) internal returns (DeployLP1 s) {
-        vm.setEnv("ADMIN", vm.toString(deployer));
-        vm.setEnv("PAUSER", vm.toString(pauser));
-        vm.setEnv("TREASURY", vm.toString(treasury));
-        vm.setEnv("DEPLOY_MOCKS", "true");
-        vm.setEnv("USE_TIMELOCK", useTimelock ? "true" : "false");
-        vm.setEnv("TIMELOCK_MIN_DELAY", "86400");
         s = new DeployLP1();
-        s.run();
+        s.runWith(
+            DeployLP1.Params({
+                admin: deployer,
+                treasury: treasury,
+                pauser: pauser,
+                deployMocks: true,
+                useTimelock: useTimelock,
+                minDelay: 86400,
+                usdcToken: address(0),
+                wsToken: address(0),
+                tvlCapUsdc: 0,
+                tvlCapWs: 0
+            })
+        );
     }
 
     function test_timelock_deployerHoldsNoRolesAnywhere() public {

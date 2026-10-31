@@ -30,13 +30,46 @@ contract DeployLP1 is Script {
     address public treasury;
     address public pauser;
 
+    struct Params {
+        address admin;
+        address treasury;
+        address pauser;
+        bool deployMocks;
+        bool useTimelock;
+        uint256 minDelay;
+        address usdcToken; // when !deployMocks
+        address wsToken; // when !deployMocks
+        uint256 tvlCapUsdc;
+        uint256 tvlCapWs;
+    }
+
     function run() external {
-        admin = vm.envOr("ADMIN", msg.sender);
-        treasury = vm.envOr("TREASURY", admin);
-        pauser = vm.envOr("PAUSER", admin);
-        bool deployMocks = vm.envOr("DEPLOY_MOCKS", true);
-        bool useTimelock = vm.envOr("USE_TIMELOCK", false);
-        uint256 minDelay = vm.envOr("TIMELOCK_MIN_DELAY", uint256(1 days));
+        runWith(paramsFromEnv());
+    }
+
+    function paramsFromEnv() public view returns (Params memory p) {
+        p.admin = vm.envOr("ADMIN", msg.sender);
+        p.treasury = vm.envOr("TREASURY", p.admin);
+        p.pauser = vm.envOr("PAUSER", p.admin);
+        p.deployMocks = vm.envOr("DEPLOY_MOCKS", true);
+        p.useTimelock = vm.envOr("USE_TIMELOCK", false);
+        p.minDelay = vm.envOr("TIMELOCK_MIN_DELAY", uint256(1 days));
+        if (!p.deployMocks) {
+            p.usdcToken = vm.envAddress("USDC");
+            p.wsToken = vm.envAddress("WS");
+        }
+        p.tvlCapUsdc = vm.envOr("TVL_CAP_USDC", uint256(100_000e6));
+        p.tvlCapWs = vm.envOr("TVL_CAP_WS", uint256(50_000e18));
+    }
+
+    /// @dev Deploy with explicit parameters (tests call this directly; `run` reads them from env).
+    function runWith(Params memory p) public {
+        admin = p.admin;
+        treasury = p.treasury;
+        pauser = p.pauser;
+        bool deployMocks = p.deployMocks;
+        bool useTimelock = p.useTimelock;
+        uint256 minDelay = p.minDelay;
 
         vm.startBroadcast();
 
@@ -65,12 +98,12 @@ contract DeployLP1 is Script {
             vault.setTvlCap(usdc, 10_000_000e6);
             vault.setTvlCap(wS, 1_000_000e18);
         } else {
-            usdc = vm.envAddress("USDC");
-            wS = vm.envAddress("WS");
+            usdc = p.usdcToken;
+            wS = p.wsToken;
             vault.setTokenAllowed(usdc, true);
             vault.setTokenAllowed(wS, true);
-            vault.setTvlCap(usdc, vm.envOr("TVL_CAP_USDC", uint256(100_000e6)));
-            vault.setTvlCap(wS, vm.envOr("TVL_CAP_WS", uint256(50_000e18)));
+            vault.setTvlCap(usdc, p.tvlCapUsdc);
+            vault.setTvlCap(wS, p.tvlCapWs);
         }
 
         fees = new FeeRouter(admin, vault, treasury);
