@@ -35,12 +35,7 @@ class STTheme {
         foregroundColor: text,
         elevation: 0,
         centerTitle: false,
-        titleTextStyle: TextStyle(
-          color: text,
-          fontSize: 18,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.2,
-        ),
+        titleTextStyle: TextStyle(color: text, fontSize: 18, fontWeight: FontWeight.w600, letterSpacing: 0.2),
       ),
       cardTheme: CardThemeData(
         color: panel,
@@ -54,9 +49,7 @@ class STTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: panel,
         indicatorColor: accent.withValues(alpha: 0.18),
-        labelTextStyle: WidgetStatePropertyAll(
-          const TextStyle(fontSize: 11, color: muted),
-        ),
+        labelTextStyle: WidgetStatePropertyAll(const TextStyle(fontSize: 11, color: muted)),
       ),
       navigationRailTheme: const NavigationRailThemeData(
         backgroundColor: panel,
@@ -81,19 +74,14 @@ class STTheme {
           borderSide: const BorderSide(color: accent),
         ),
         labelStyle: const TextStyle(color: muted, fontSize: 13),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 12,
-        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: accent,
           foregroundColor: const Color(0xFF041018),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           textStyle: const TextStyle(fontWeight: FontWeight.w700),
         ),
       ),

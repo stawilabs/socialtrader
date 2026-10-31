@@ -2,12 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:socialtrader/core/theme.dart';
 
 class StatChip extends StatelessWidget {
-  const StatChip({
-    super.key,
-    required this.label,
-    required this.value,
-    this.color = STTheme.accent,
-  });
+  const StatChip({super.key, required this.label, required this.value, this.color = STTheme.accent});
 
   final String label;
   final String value;
@@ -25,19 +20,11 @@ class StatChip extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: const TextStyle(color: STTheme.muted, fontSize: 10),
-          ),
+          Text(label, style: const TextStyle(color: STTheme.muted, fontSize: 10)),
           const SizedBox(height: 2),
           Text(
             value,
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.w700,
-              fontFamily: 'monospace',
-              fontSize: 13,
-            ),
+            style: TextStyle(color: color, fontWeight: FontWeight.w700, fontFamily: 'monospace', fontSize: 13),
           ),
         ],
       ),

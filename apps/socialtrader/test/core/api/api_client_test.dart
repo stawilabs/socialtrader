@@ -11,11 +11,7 @@ void main() {
       late http.Request seen;
       final client = MockClient((req) async {
         seen = req;
-        return http.Response(
-          jsonEncode({'pools': []}),
-          200,
-          headers: {'content-type': 'application/json'},
-        );
+        return http.Response(jsonEncode({'pools': []}), 200, headers: {'content-type': 'application/json'});
       });
       final api = ApiClient(baseUrl: 'http://api.test', client: client);
 
@@ -23,10 +19,7 @@ void main() {
 
       expect(pools, isEmpty);
       expect(seen.method, 'POST');
-      expect(
-        seen.url.toString(),
-        'http://api.test/socialtrader.v1.PoolService/ListPools',
-      );
+      expect(seen.url.toString(), 'http://api.test/socialtrader.v1.PoolService/ListPools');
       expect(seen.headers['content-type'], startsWith('application/json'));
       expect(jsonDecode(seen.body), <String, dynamic>{});
     });
@@ -34,10 +27,7 @@ void main() {
     test('connectClient_surfacesConnectErrorMessage', () async {
       final client = MockClient(
         (req) async => http.Response(
-          jsonEncode({
-            'code': 'invalid_argument',
-            'message': 'assets must be a positive integer',
-          }),
+          jsonEncode({'code': 'invalid_argument', 'message': 'assets must be a positive integer'}),
           400,
           headers: {'content-type': 'application/json'},
         ),
@@ -48,11 +38,7 @@ void main() {
         api.preparePoolDeposit(pool: '0xpool', assets: '-1', receiver: '0xme'),
         throwsA(
           isA<ApiException>()
-              .having(
-                (e) => e.message,
-                'message',
-                'assets must be a positive integer',
-              )
+              .having((e) => e.message, 'message', 'assets must be a positive integer')
               .having((e) => e.code, 'code', 'invalid_argument'),
         ),
       );
@@ -63,18 +49,8 @@ void main() {
         (req) async => http.Response(
           jsonEncode({
             'series': [
-              {
-                'block': '10',
-                'at': '2026-11-01T00:00:00Z',
-                'navPerShare': '1000000000000000000',
-                'nav': '1000',
-              },
-              {
-                'block': '20',
-                'at': '2026-11-01T01:00:00Z',
-                'navPerShare': '1100000000000000000',
-                'nav': '1100',
-              },
+              {'block': '10', 'at': '2026-11-01T00:00:00Z', 'navPerShare': '1000000000000000000', 'nav': '1000'},
+              {'block': '20', 'at': '2026-11-01T01:00:00Z', 'navPerShare': '1100000000000000000', 'nav': '1100'},
             ],
             'returnBps': '1000',
             'maxDrawdownBps': '0',
@@ -108,12 +84,7 @@ void main() {
             'version': 'lp-1.1.0',
             'network': 'sonic-testnet',
             'markets': [
-              {
-                'id': 'S_USDC',
-                'symbol': 'S/USDC',
-                'base_decimals': 18,
-                'quote_decimals': 6,
-              },
+              {'id': 'S_USDC', 'symbol': 'S/USDC', 'base_decimals': 18, 'quote_decimals': 6},
             ],
             'capabilities': {'socialtrader_create_pool': false},
           }),

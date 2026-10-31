@@ -1,22 +1,12 @@
 // Wire models for the socialtrader Connect API. Field names arrive in protojson
 // lowerCamelCase; the agent discovery document uses snake_case. Readers accept both.
 
-String _s(
-  Map<String, dynamic> j,
-  String camel, [
-  String? snake,
-  String fallback = '',
-]) {
+String _s(Map<String, dynamic> j, String camel, [String? snake, String fallback = '']) {
   final v = j[camel] ?? j[snake ?? _snake(camel)];
   return v == null ? fallback : v.toString();
 }
 
-int _i(
-  Map<String, dynamic> j,
-  String camel, [
-  String? snake,
-  int fallback = 0,
-]) {
+int _i(Map<String, dynamic> j, String camel, [String? snake, int fallback = 0]) {
   final v = j[camel] ?? j[snake ?? _snake(camel)];
   if (v == null) return fallback;
   if (v is num) return v.toInt();
@@ -28,14 +18,11 @@ bool _b(Map<String, dynamic> j, String camel, [String? snake]) {
   return v == true;
 }
 
-String _snake(String camel) =>
-    camel.replaceAllMapped(RegExp(r'[A-Z]'), (m) => '_${m[0]!.toLowerCase()}');
+String _snake(String camel) => camel.replaceAllMapped(RegExp(r'[A-Z]'), (m) => '_${m[0]!.toLowerCase()}');
 
-Map<String, dynamic> _m(Object? v) =>
-    v is Map ? Map<String, dynamic>.from(v) : const <String, dynamic>{};
+Map<String, dynamic> _m(Object? v) => v is Map ? Map<String, dynamic>.from(v) : const <String, dynamic>{};
 
-List<Map<String, dynamic>> _list(Object? v) =>
-    v is List ? v.map(_m).toList() : const <Map<String, dynamic>>[];
+List<Map<String, dynamic>> _list(Object? v) => v is List ? v.map(_m).toList() : const <Map<String, dynamic>>[];
 
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode, this.code});
@@ -146,9 +133,8 @@ class BookSnapshot {
   final int asOfBlock;
 
   factory BookSnapshot.fromJson(Map<String, dynamic> j) {
-    List<BookLevel> parse(String key) => _list(j[key])
-        .map((e) => BookLevel(price: _s(e, 'price'), size: _s(e, 'size')))
-        .toList();
+    List<BookLevel> parse(String key) =>
+        _list(j[key]).map((e) => BookLevel(price: _s(e, 'price'), size: _s(e, 'size'))).toList();
     return BookSnapshot(
       bids: parse('bids'),
       asks: parse('asks'),
@@ -161,11 +147,7 @@ class BookSnapshot {
 }
 
 class VaultBalance {
-  VaultBalance({
-    required this.free,
-    required this.reserved,
-    required this.claimable,
-  });
+  VaultBalance({required this.free, required this.reserved, required this.claimable});
   final String free;
   final String reserved;
   final String claimable;
@@ -214,12 +196,10 @@ class Pool {
 
   String get label => roomRef.isNotEmpty ? roomRef : shortAddress;
 
-  String get shortAddress => address.length > 10
-      ? '${address.substring(0, 6)}…${address.substring(address.length - 4)}'
-      : address;
+  String get shortAddress =>
+      address.length > 10 ? '${address.substring(0, 6)}…${address.substring(address.length - 4)}' : address;
 
-  bool isLedBy(String? wallet) =>
-      wallet != null && wallet.toLowerCase() == leader.toLowerCase();
+  bool isLedBy(String? wallet) => wallet != null && wallet.toLowerCase() == leader.toLowerCase();
 
   factory Pool.fromJson(Map<String, dynamic> j) => Pool(
     address: _s(j, 'address'),
@@ -270,12 +250,7 @@ class Membership {
 }
 
 class NavPoint {
-  NavPoint({
-    required this.block,
-    required this.at,
-    required this.navPerShare,
-    required this.nav,
-  });
+  NavPoint({required this.block, required this.at, required this.navPerShare, required this.nav});
   final int block;
   final DateTime? at;
   final String navPerShare;

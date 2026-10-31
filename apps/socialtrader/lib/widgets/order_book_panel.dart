@@ -4,13 +4,10 @@ import 'package:socialtrader/core/theme.dart';
 import 'package:socialtrader/widgets/section_header.dart';
 
 class OrderBookPanel extends StatelessWidget {
-  const OrderBookPanel({
-    super.key,
-    required this.book,
-    required this.onRefresh,
-  });
+  const OrderBookPanel({super.key, required this.book, required this.onRefresh, this.marketLabel = ''});
 
   final BookSnapshot? book;
+  final String marketLabel;
   final Future<void> Function() onRefresh;
 
   @override
@@ -24,39 +21,23 @@ class OrderBookPanel extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Expanded(
-                  child: SectionHeader(title: 'Order book · S/USDC'),
-                ),
+                Expanded(child: SectionHeader(title: 'Order book · $marketLabel')),
                 IconButton(
                   onPressed: () => onRefresh(),
-                  icon: const Icon(
-                    Icons.refresh,
-                    size: 18,
-                    color: STTheme.muted,
-                  ),
+                  icon: const Icon(Icons.refresh, size: 18, color: STTheme.muted),
                   tooltip: 'Refresh',
                 ),
               ],
             ),
             Text(
               'Last ${b?.lastTradePrice ?? '—'}  ·  Bid ${b?.bestBid ?? '—'}  ·  Ask ${b?.bestAsk ?? '—'}',
-              style: const TextStyle(
-                color: STTheme.muted,
-                fontSize: 12,
-                fontFamily: 'monospace',
-              ),
+              style: const TextStyle(color: STTheme.muted, fontSize: 12, fontFamily: 'monospace'),
             ),
             const SizedBox(height: 12),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: _side(
-                    'Asks',
-                    b?.asks.reversed.toList() ?? [],
-                    STTheme.red,
-                  ),
-                ),
+                Expanded(child: _side('Asks', b?.asks.reversed.toList() ?? [], STTheme.red)),
                 const SizedBox(width: 12),
                 Expanded(child: _side('Bids', b?.bids ?? [], STTheme.green)),
               ],
@@ -74,18 +55,11 @@ class OrderBookPanel extends StatelessWidget {
       children: [
         Text(
           title,
-          style: TextStyle(
-            color: color,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-          ),
+          style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
         if (rows.isEmpty)
-          const Text(
-            'empty',
-            style: TextStyle(color: STTheme.muted, fontSize: 12),
-          )
+          const Text('empty', style: TextStyle(color: STTheme.muted, fontSize: 12))
         else
           ...rows.map(
             (l) => Padding(
@@ -95,20 +69,12 @@ class OrderBookPanel extends StatelessWidget {
                   Expanded(
                     child: Text(
                       l.price,
-                      style: TextStyle(
-                        color: color,
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                      ),
+                      style: TextStyle(color: color, fontFamily: 'monospace', fontSize: 12),
                     ),
                   ),
                   Text(
                     l.size,
-                    style: const TextStyle(
-                      color: STTheme.muted,
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                    ),
+                    style: const TextStyle(color: STTheme.muted, fontFamily: 'monospace', fontSize: 11),
                   ),
                 ],
               ),

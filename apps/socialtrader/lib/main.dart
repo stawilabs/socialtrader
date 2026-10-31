@@ -9,7 +9,7 @@ import 'package:socialtrader/features/app_state.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final config = AppConfig.fromEnvironment();
-  final api = ApiClient(baseUrl: config.apiBaseUrl);
+  final SocialTraderApi api = ApiClient(baseUrl: config.apiBaseUrl);
   final wallet = WalletService();
 
   runApp(

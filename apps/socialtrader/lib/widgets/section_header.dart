@@ -13,19 +13,11 @@ class SectionHeader extends StatelessWidget {
       children: [
         Text(
           title.toUpperCase(),
-          style: const TextStyle(
-            color: STTheme.muted,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.8,
-          ),
+          style: const TextStyle(color: STTheme.muted, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8),
         ),
         if (trailing != null) ...[
           const Spacer(),
-          Text(
-            trailing!,
-            style: const TextStyle(color: STTheme.muted, fontSize: 11),
-          ),
+          Text(trailing!, style: const TextStyle(color: STTheme.muted, fontSize: 11)),
         ],
       ],
     );

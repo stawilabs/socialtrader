@@ -2,64 +2,60 @@ import 'package:flutter/foundation.dart';
 import 'package:socialtrader/core/api/api_client.dart';
 import 'package:socialtrader/core/wallet/wallet_service.dart';
 
-/// Shared app state: API health, flags, addresses, book, portfolio.
+/// Shared app state: chain info, markets, book, pools and the connected wallet's positions.
 class AppState extends ChangeNotifier {
   AppState({required this.api, required this.wallet});
 
-  final ApiClient api;
+  final SocialTraderApi api;
   final WalletService wallet;
 
   bool loading = true;
   String? error;
-  Map<String, dynamic>? status;
-  Map<String, bool> flags = {};
-  Map<String, dynamic>? addresses;
-  Map<String, dynamic>? platformCaps;
-  List<Map<String, dynamic>> markets = [];
-  List<Map<String, dynamic>> leaderboard = [];
-  BookSnapshot? book;
-  Map<String, VaultBalance> balances = {};
-  String activityLog = '';
+  AgentInfo? agent;
+  List<Market> markets = [];
+  List<Pool> pools = [];
+  Map<String, PoolPerformance> performances = {};
   String selectedMarketId = 'S_USDC';
+  BookSnapshot? book;
 
+  Pool? selectedPool;
+  PoolPerformance? performance;
+  Membership? membership;
+  bool poolLoading = false;
+
+  Map<String, VaultBalance> balances = {};
+  Map<String, Membership> myMemberships = {};
+  String activityLog = '';
+
+  int get chainId => agent?.chainId ?? 0;
+  bool get isLocalNetwork => agent?.isLocal ?? false;
+  bool get isTradingLive => markets.isNotEmpty;
   String get marketId => selectedMarketId;
 
-  Map<String, dynamic>? get selectedMarket {
+  Market? get selectedMarket {
     for (final m in markets) {
-      if (m['id'] == selectedMarketId || m['symbol'] == selectedMarketId)
-        return m;
+      if (m.id == selectedMarketId) return m;
     }
     return markets.isEmpty ? null : markets.first;
   }
 
-  String get marketLabel {
-    final m = selectedMarket;
-    return m?['symbol']?.toString() ?? selectedMarketId;
-  }
+  String get marketLabel => selectedMarket?.symbol ?? selectedMarketId;
 
   Future<void> bootstrap() async {
     loading = true;
     error = null;
     notifyListeners();
     try {
-      status = await api.status();
-      flags = await api.flags();
-      addresses = await api.addresses();
-      try {
-        platformCaps = await api.platformCapabilities();
-      } catch (_) {}
-      markets = await api.markets();
-      if (markets.isNotEmpty) {
-        final ids = markets
-            .map((m) => m['id']?.toString() ?? '')
-            .where((s) => s.isNotEmpty)
-            .toList();
-        if (!ids.contains(selectedMarketId)) {
-          selectedMarketId = ids.first;
-        }
+      agent = await api.agent();
+      markets = agent!.markets;
+      if (markets.isEmpty) {
+        markets = await api.listMarkets();
       }
-      await refreshBook();
-      await refreshLeaderboard();
+      if (markets.isNotEmpty && !markets.any((m) => m.id == selectedMarketId)) {
+        selectedMarketId = markets.first.id;
+      }
+      await refreshPools();
+      if (markets.isNotEmpty) await refreshBook();
       if (wallet.isConnected) await refreshPortfolio();
     } catch (e) {
       error = e.toString();
@@ -69,15 +65,43 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshLeaderboard() async {
+  Future<void> refreshPools() async {
+    pools = await api.listPools();
+    final perf = <String, PoolPerformance>{};
+    for (final p in pools) {
+      try {
+        perf[p.address] = await api.getPoolPerformance(p.address);
+      } catch (e) {
+        log('Performance ${p.label}: $e');
+      }
+    }
+    performances = perf;
+    notifyListeners();
+  }
+
+  Future<void> selectPool(String address) async {
+    poolLoading = true;
+    error = null;
+    notifyListeners();
     try {
-      leaderboard = await api.leaderboard();
-      notifyListeners();
+      selectedPool =
+          pools.where((p) => p.address.toLowerCase() == address.toLowerCase()).firstOrNull ??
+          await api.getPool(address);
+      performance = await api.getPoolPerformance(selectedPool!.address);
+      performances[selectedPool!.address] = performance!;
+      membership = wallet.isConnected ? await api.getMembership(selectedPool!.address, wallet.address!) : null;
     } catch (e) {
-      log('Leaderboard: $e');
-      leaderboard = [];
+      error = e.toString();
+    } finally {
+      poolLoading = false;
       notifyListeners();
     }
+  }
+
+  Future<void> refreshSelectedPool() async {
+    final p = selectedPool;
+    if (p == null) return;
+    await selectPool(p.address);
   }
 
   Future<void> selectMarket(String id) async {
@@ -88,7 +112,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshBook() async {
     try {
-      book = await api.book(marketId);
+      book = await api.getBook(marketId);
       notifyListeners();
     } catch (e) {
       log('Book: $e');
@@ -99,15 +123,27 @@ class AppState extends ChangeNotifier {
     final addr = wallet.address;
     if (addr == null) return;
     try {
-      balances = await api.portfolio(addr);
-      notifyListeners();
+      balances = await api.getPortfolio(addr);
     } catch (e) {
       log('Portfolio: $e');
     }
+    final mine = <String, Membership>{};
+    for (final p in pools) {
+      try {
+        final m = await api.getMembership(p.address, addr);
+        if (m.hasShares || m.hasQueued) mine[p.address] = m;
+      } catch (e) {
+        log('Membership ${p.label}: $e');
+      }
+    }
+    myMemberships = mine;
+    notifyListeners();
   }
 
   void clearBalances() {
     balances = {};
+    myMemberships = {};
+    membership = null;
     notifyListeners();
   }
 
@@ -120,35 +156,54 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  String? contract(String name) {
-    final c = addresses?['contracts'];
-    if (c is Map && c[name] != null) return c[name].toString();
-    return null;
-  }
-
-  Future<String> prepareAndSend(
-    String intent,
-    Map<String, String> params,
-  ) async {
-    log('${intent.toUpperCase()}…');
-    final p = Map<String, String>.from(params);
-    if (intent == 'place_limit' ||
-        intent == 'place_ioc' ||
-        intent == 'cancel') {
-      p.putIfAbsent('market', () => marketId);
-    }
-    final tx = await api.prepare(intent, p);
+  Future<String> _send(PreparedTx tx) async {
     log(tx.description);
     final hash = await wallet.sendPrepared(tx);
     log('tx $hash');
     await Future<void>.delayed(const Duration(milliseconds: 1200));
+    return hash;
+  }
+
+  /// Direct trading and vault intents (approve, deposit, withdraw, claim_to_free, place_limit, place_ioc, cancel, mint).
+  Future<String> prepareAndSend(String intent, Map<String, String> params) async {
+    log('${intent.toUpperCase()}…');
+    final p = Map<String, String>.from(params);
+    if (intent == 'place_limit' || intent == 'place_ioc' || intent == 'cancel') {
+      p.putIfAbsent('market', () => marketId);
+    }
+    final hash = await _send(await api.prepareTx(intent, p));
     await refreshBook();
     await refreshPortfolio();
     return hash;
   }
 
-  bool get isTradingLive =>
-      flags['trading'] == true && status?['matching_paused'] != true;
+  Future<String> joinPool(String assets) async {
+    final pool = selectedPool;
+    final me = wallet.address;
+    if (pool == null || me == null) throw StateError('Connect a wallet and open a group first');
+    log('JOIN ${pool.label} with $assets…');
+    final hash = await _send(await api.preparePoolDeposit(pool: pool.address, assets: assets, receiver: me));
+    await refreshSelectedPool();
+    await refreshPortfolio();
+    return hash;
+  }
 
-  bool get hasOnChainVerification => true; // protocol design: CLOB settlement
+  Future<String> redeemPool(String shares) async {
+    final pool = selectedPool;
+    final me = wallet.address;
+    if (pool == null || me == null) throw StateError('Connect a wallet and open a group first');
+    log('REDEEM $shares shares of ${pool.label}…');
+    final hash = await _send(await api.preparePoolRedeem(pool: pool.address, shares: shares, receiver: me));
+    await refreshSelectedPool();
+    await refreshPortfolio();
+    return hash;
+  }
+
+  Future<String> leaderOrder(LeaderOrderRequest request) async {
+    log('LEADER ${request.kind.name}…');
+    final hash = await _send(await api.prepareLeaderOrder(request));
+    await refreshBook();
+    await refreshSelectedPool();
+    return hash;
+  }
 }
