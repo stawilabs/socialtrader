@@ -1,0 +1,219 @@
+package business_test
+
+import (
+	"context"
+	"math/big"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/pitabwire/frame/v3/frametests/definition"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/util"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
+
+	"github.com/stawilabs/socialtrader/apps/default/service/business"
+	"github.com/stawilabs/socialtrader/apps/default/service/models"
+	"github.com/stawilabs/socialtrader/apps/default/service/repository"
+	"github.com/stawilabs/socialtrader/apps/default/tests"
+	"github.com/stawilabs/socialtrader/pkg/chain"
+)
+
+func navs(perShare ...string) []*models.NavSnapshot {
+	out := make([]*models.NavSnapshot, 0, len(perShare))
+	for i, p := range perShare {
+		out = append(out, &models.NavSnapshot{Block: uint64(i + 1), NavPerShare: p, Nav: p, TotalShares: "1"})
+	}
+	return out
+}
+
+func TestPools_PerformanceReturnAndDrawdown(t *testing.T) {
+	tests := []struct {
+		name         string
+		series       []*models.NavSnapshot
+		wantReturn   string
+		wantDrawdown string
+	}{
+		{"up, dip, recover", navs("1000000000000000000", "1200000000000000000", "900000000000000000",
+			"1100000000000000000"), "1000", "2500"},
+		{"monotonic up", navs("1000", "1100", "1210"), "2100", "0"},
+		{"straight loss", navs("1000", "500"), "-5000", "5000"},
+		{"single point", navs("1000"), "0", "0"},
+		{"empty", nil, "0", "0"},
+		{"zero start", navs("0", "100"), "0", "0"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ret, dd := business.ComputePerformance(tc.series)
+			require.Equal(t, tc.wantReturn, ret)
+			require.Equal(t, tc.wantDrawdown, dd)
+		})
+	}
+}
+
+type PoolServiceTestSuite struct {
+	tests.BaseTestSuite
+}
+
+func TestPoolServiceTestSuite(t *testing.T) {
+	suite.Run(t, new(PoolServiceTestSuite))
+}
+
+type poolFixture struct {
+	ctx   context.Context
+	repos business.PoolRepos
+	head  *fakeBook
+	svc   *business.PoolService
+}
+
+func (s *PoolServiceTestSuite) fixture(t *testing.T, dep *definition.DependencyOption, head uint64) *poolFixture {
+	ctx, svc := s.CreateService(t, dep)
+	workMan, dbPool := s.GetRepoDeps(ctx, svc)
+	repos := business.PoolRepos{
+		Pools:       repository.NewPoolRepository(ctx, dbPool, workMan),
+		Memberships: repository.NewPoolMembershipRepository(ctx, dbPool, workMan),
+		Navs:        repository.NewNavSnapshotRepository(ctx, dbPool, workMan),
+		Links:       repository.NewWalletLinkRepository(ctx, dbPool, workMan),
+	}
+	preparer, err := chain.NewPreparer(testAddrs())
+	require.NoError(t, err)
+	hs := &fakeBook{block: head}
+	catalog := &fakeCatalog{markets: map[string]*models.Market{"S_USDC": sUSDC()}}
+	return &poolFixture{ctx: ctx, repos: repos, head: hs,
+		svc: business.NewPoolService(repos, catalog, preparer, hs, 10)}
+}
+
+func (f *poolFixture) seedPool(t *testing.T, navBlocks ...uint64) *models.Pool {
+	t.Helper()
+	pool := &models.Pool{Address: poolAddr.Hex(), MarketID: "0xm", Leader: leaderAddr.Hex(), RoomRef: "room-1",
+		PerformanceFeeBps: 1000, MinLeaderSkinBps: 500, MaxTvlQuote: "1000000", CreatedBlock: 1}
+	require.NoError(t, f.repos.Pools.Upsert(f.ctx, pool))
+	for i, b := range navBlocks {
+		_, err := f.repos.Navs.InsertIfNew(f.ctx, &models.NavSnapshot{PoolAddress: poolAddr.Hex(), Block: b,
+			BlockHash: "0xh", NavPerShare: big.NewInt(int64(1_000_000_000_000_000_000 + i*100_000_000_000_000_000)).String(),
+			Nav: "2000000", TotalShares: "2000000", At: time.Now()})
+		require.NoError(t, err)
+	}
+	return pool
+}
+
+func (s *PoolServiceTestSuite) TestPools_TierFinalizedOnlyBehindReorgDepth() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedPool(t, 5)
+
+		view, err := f.svc.Get(f.ctx, poolAddr.Hex())
+		require.NoError(t, err)
+		require.Equal(t, business.TierFinalized, view.Tier, "block 5 is 15 behind head 20")
+		require.Equal(t, uint64(5), view.Nav.Block)
+		require.Equal(t, uint64(20), view.Head)
+
+		_, err = f.repos.Navs.InsertIfNew(f.ctx, &models.NavSnapshot{PoolAddress: poolAddr.Hex(), Block: 15,
+			BlockHash: "0xh", NavPerShare: "1", Nav: "1", TotalShares: "1", At: time.Now()})
+		require.NoError(t, err)
+		view, err = f.svc.Get(f.ctx, "room-1")
+		require.NoError(t, err)
+		require.Equal(t, business.TierIndexed, view.Tier, "block 15 is only 5 behind head 20")
+
+		perf, err := f.svc.Performance(f.ctx, poolAddr.Hex(), 0, 100)
+		require.NoError(t, err)
+		require.Len(t, perf.Series, 2)
+		require.Equal(t, business.TierIndexed, perf.Tier)
+		require.Equal(t, "pool-nav-v1", perf.FormulaVersion)
+		require.Equal(t, uint64(15), perf.AsOfBlock)
+
+		_, err = f.svc.Get(f.ctx, "0x0000000000000000000000000000000000000001")
+		require.ErrorIs(t, err, business.ErrNotFound)
+	})
+}
+
+func (s *PoolServiceTestSuite) TestPools_ListAndMembership() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedPool(t, 5)
+		require.NoError(t, f.repos.Memberships.Upsert(f.ctx, &models.PoolMembership{PoolAddress: poolAddr.Hex(),
+			Wallet: memberAddr.Hex(), Shares: "500000", QueuedShares: "1000", CostBasisQuote: "500000", LastBlock: 5}))
+
+		list, err := f.svc.List(f.ctx)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.Equal(t, int64(1), list[0].MemberCount)
+
+		m, err := f.svc.Membership(f.ctx, poolAddr.Hex(), memberAddr.Hex())
+		require.NoError(t, err)
+		require.Equal(t, "500000", m.Shares)
+		require.Equal(t, "2500", m.ShareBps, "500000 of 2000000 shares")
+		require.Equal(t, "500000", m.ValueQuote, "shares * nav / totalShares")
+		require.Equal(t, "1000", m.QueuedShares)
+
+		none, err := f.svc.Membership(f.ctx, poolAddr.Hex(), leaderAddr.Hex())
+		require.NoError(t, err)
+		require.Equal(t, "0", none.Shares, "a wallet without shares is an empty membership")
+
+		_, err = f.svc.Membership(f.ctx, poolAddr.Hex(), "nope")
+		require.ErrorIs(t, err, business.ErrValidation)
+	})
+}
+
+func (s *PoolServiceTestSuite) TestPools_PrepareDepositBuildsCalldata() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedPool(t, 5)
+
+		tx, err := f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1000000", memberAddr.Hex(), nil)
+		require.NoError(t, err)
+		want, err := chain.StrategyPoolABI().Pack("deposit", big.NewInt(1000000), memberAddr)
+		require.NoError(t, err)
+		require.Equal(t, poolAddr.Hex(), tx.To)
+		require.Equal(t, "0x"+common.Bytes2Hex(want), tx.Data)
+
+		_, err = f.svc.PrepareDeposit(f.ctx, "0x0000000000000000000000000000000000000001", "1", memberAddr.Hex(), nil)
+		require.ErrorIs(t, err, business.ErrNotFound, "deposits are prepared only for known pools")
+
+		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "x", memberAddr.Hex(), nil)
+		require.ErrorIs(t, err, business.ErrValidation)
+
+		redeem, err := f.svc.PrepareRedeem(f.ctx, poolAddr.Hex(), "5", memberAddr.Hex())
+		require.NoError(t, err)
+		require.Equal(t, poolAddr.Hex(), redeem.To)
+	})
+}
+
+func (s *PoolServiceTestSuite) TestPools_PrepareLeaderOrderChecksLinkedWallet() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedPool(t, 5)
+		args := chain.LeaderOrderArgs{IsBid: true, Price: "2000000", BaseAmount: "1000"}
+
+		// Anonymous: allowed, the contract enforces onlyLeader.
+		tx, err := f.svc.PrepareLeaderOrder(f.ctx, poolAddr.Hex(), chain.LeaderOrderLimit, args)
+		require.NoError(t, err)
+		require.Equal(t, poolAddr.Hex(), tx.To)
+
+		leaderProfile, memberProfile := util.IDString(), util.IDString()
+		_, err = f.repos.Links.Link(f.ctx, leaderProfile, leaderAddr.Hex())
+		require.NoError(t, err)
+		_, err = f.repos.Links.Link(f.ctx, memberProfile, memberAddr.Hex())
+		require.NoError(t, err)
+
+		asLeader := authCtx(f.ctx, leaderProfile)
+		_, err = f.svc.PrepareLeaderOrder(asLeader, poolAddr.Hex(), chain.LeaderOrderLimit, args)
+		require.NoError(t, err)
+
+		asMember := authCtx(f.ctx, memberProfile)
+		_, err = f.svc.PrepareLeaderOrder(asMember, poolAddr.Hex(), chain.LeaderOrderLimit, args)
+		require.ErrorIs(t, err, business.ErrPermissionDenied)
+
+		// Authenticated but no wallet linked: allowed, the chain decides.
+		asUnlinked := authCtx(f.ctx, util.IDString())
+		_, err = f.svc.PrepareLeaderOrder(asUnlinked, poolAddr.Hex(), chain.LeaderOrderLimit, args)
+		require.NoError(t, err)
+	})
+}
+
+func authCtx(ctx context.Context, profileID string) context.Context {
+	claims := &security.AuthenticationClaims{}
+	claims.Subject = profileID
+	return claims.ClaimsToContext(ctx)
+}

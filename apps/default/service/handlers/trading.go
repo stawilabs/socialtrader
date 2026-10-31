@@ -31,7 +31,7 @@ func (s *TradingServer) PrepareTx(
 	}
 	tx, err := s.trading.Prepare(ctx, req.GetIntent(), req.GetParams())
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, toConnectError(ctx, err)
 	}
 	return preparedToAPI(tx), nil
 }
@@ -42,7 +42,7 @@ func (s *TradingServer) GetPortfolio(
 ) (*socialtraderv1.GetPortfolioResponse, error) {
 	balances, err := s.trading.Portfolio(ctx, req.GetWallet())
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, toConnectError(ctx, err)
 	}
 	out := make([]*socialtraderv1.Balance, 0, len(balances))
 	for _, b := range balances {
@@ -60,7 +60,7 @@ func (s *TradingServer) GetSolvency(
 ) (*socialtraderv1.GetSolvencyResponse, error) {
 	reports, ok, err := s.trading.Solvency(ctx)
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, toConnectError(ctx, err)
 	}
 	out := make([]*socialtraderv1.SolvencyReport, 0, len(reports))
 	for _, r := range reports {

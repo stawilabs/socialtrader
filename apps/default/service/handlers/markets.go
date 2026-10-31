@@ -30,7 +30,7 @@ func (s *MarketsServer) ListMarkets(
 ) (*socialtraderv1.ListMarketsResponse, error) {
 	list, err := s.markets.List(ctx)
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, toConnectError(ctx, err)
 	}
 	out := make([]*socialtraderv1.Market, 0, len(list))
 	for _, m := range list {
@@ -48,7 +48,7 @@ func (s *MarketsServer) GetBook(
 	}
 	snap, block, err := s.trading.Book(ctx, req.GetMarketId())
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, toConnectError(ctx, err)
 	}
 	return &socialtraderv1.GetBookResponse{
 		Bids:           levelsToAPI(snap.Bids),

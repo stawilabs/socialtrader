@@ -1,0 +1,106 @@
+package handlers_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"buf.build/gen/go/stawi/socialtrader/connectrpc/go/v2/socialtrader/v1/socialtraderv1connect"
+	socialtraderv1 "buf.build/gen/go/stawi/socialtrader/protocolbuffers/go/socialtrader/v1"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/pitabwire/frame/v3/frametests/definition"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
+
+	"github.com/stawilabs/socialtrader/apps/default/service/business"
+	"github.com/stawilabs/socialtrader/apps/default/service/handlers"
+	"github.com/stawilabs/socialtrader/apps/default/service/models"
+	"github.com/stawilabs/socialtrader/apps/default/service/repository"
+	"github.com/stawilabs/socialtrader/apps/default/tests"
+	"github.com/stawilabs/socialtrader/pkg/chain"
+	"github.com/stawilabs/socialtrader/pkg/connectserver"
+)
+
+const (
+	poolAddr   = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+	memberAddr = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+	leaderAddr = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+)
+
+type PoolsHandlerTestSuite struct {
+	tests.BaseTestSuite
+}
+
+func TestPoolsHandlerTestSuite(t *testing.T) {
+	suite.Run(t, new(PoolsHandlerTestSuite))
+}
+
+func (s *PoolsHandlerTestSuite) TestPoolsHandler_GetMembership() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		repos := business.PoolRepos{
+			Pools:       repository.NewPoolRepository(ctx, dbPool, workMan),
+			Memberships: repository.NewPoolMembershipRepository(ctx, dbPool, workMan),
+			Navs:        repository.NewNavSnapshotRepository(ctx, dbPool, workMan),
+			Links:       repository.NewWalletLinkRepository(ctx, dbPool, workMan),
+		}
+		require.NoError(t, repos.Pools.Upsert(ctx, &models.Pool{Address: poolAddr, MarketID: "0xm", Leader: leaderAddr,
+			RoomRef: "room-1", PerformanceFeeBps: 1000, MaxTvlQuote: "1", CreatedBlock: 1}))
+		_, err := repos.Navs.InsertIfNew(ctx, &models.NavSnapshot{PoolAddress: poolAddr, Block: 5, BlockHash: "0xh",
+			NavPerShare: "1000000000000000000", Nav: "4000000", TotalShares: "4000000", At: time.Now()})
+		require.NoError(t, err)
+		require.NoError(t, repos.Memberships.Upsert(ctx, &models.PoolMembership{PoolAddress: poolAddr,
+			Wallet: memberAddr, Shares: "1000000", QueuedShares: "0", CostBasisQuote: "1000000", LastBlock: 5}))
+
+		preparer, err := chain.NewPreparer(testAddrs())
+		require.NoError(t, err)
+		catalog := &fakeCatalog{markets: map[string]*models.Market{"S_USDC": sUSDC()}}
+		pools := business.NewPoolService(repos, catalog, preparer, &fakeBook{block: 20}, 10)
+
+		server := connect.NewServer(connectserver.ErrorInterceptor())
+		socialtraderv1connect.RegisterPoolServiceHandler(server, handlers.NewPoolsServer(pools))
+		mux := http.NewServeMux()
+		connectserver.Mount(mux, server, connectserver.SocialTrader())
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+		cli := socialtraderv1connect.NewPoolServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+
+		res, err := cli.GetMembership(ctx, &socialtraderv1.GetMembershipRequest{Pool: poolAddr, Wallet: memberAddr})
+		require.NoError(t, err)
+		require.Equal(t, "1000000", res.GetMembership().GetShares())
+		require.Equal(t, "2500", res.GetMembership().GetShareBps())
+		require.Equal(t, "1000000", res.GetMembership().GetValueQuote())
+
+		pool, err := cli.GetPool(ctx, &socialtraderv1.GetPoolRequest{Pool: "room-1"})
+		require.NoError(t, err)
+		require.Equal(t, poolAddr, pool.GetPool().GetAddress())
+		require.Equal(t, uint32(1), pool.GetPool().GetMemberCount())
+		require.Equal(t, "finalized", pool.GetPool().GetTier())
+		require.Equal(t, uint64(5), pool.GetPool().GetAsOfBlock())
+
+		list, err := cli.ListPools(ctx, &socialtraderv1.ListPoolsRequest{})
+		require.NoError(t, err)
+		require.Len(t, list.GetPools(), 1)
+
+		perf, err := cli.GetPoolPerformance(ctx, &socialtraderv1.GetPoolPerformanceRequest{Pool: poolAddr})
+		require.NoError(t, err)
+		require.Len(t, perf.GetSeries(), 1)
+		require.Equal(t, "pool-nav-v1", perf.GetFormulaVersion())
+
+		prepared, err := cli.PreparePoolDeposit(ctx, &socialtraderv1.PreparePoolDepositRequest{Pool: poolAddr,
+			Assets: "100", Receiver: memberAddr})
+		require.NoError(t, err)
+		require.Equal(t, poolAddr, prepared.GetTo())
+
+		_, err = cli.GetMembership(ctx, &socialtraderv1.GetMembershipRequest{Pool: poolAddr, Wallet: "bad"})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+		_, err = cli.GetPool(ctx, &socialtraderv1.GetPoolRequest{Pool: "0x0000000000000000000000000000000000000009"})
+		require.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+		_, err = cli.PrepareLeaderOrder(ctx, &socialtraderv1.PrepareLeaderOrderRequest{Pool: poolAddr,
+			Kind: socialtraderv1.PrepareLeaderOrderRequest_KIND_UNSPECIFIED})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	})
+}

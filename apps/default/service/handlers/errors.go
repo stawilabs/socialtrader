@@ -3,17 +3,30 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 
 	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/frame/v3/data"
+	"github.com/pitabwire/util"
 
 	"github.com/stawilabs/socialtrader/apps/default/service/business"
 )
 
-// toConnectError maps business errors onto Connect codes, keeping the reason
-// as the message so a caller learns what was wrong.
-func toConnectError(err error) error {
+// Client-facing messages for errors whose cause must stay server-side: a
+// node error can carry the RPC URL and its credentials, a database error
+// the DSN.
+const (
+	msgChainUnavailable = "chain unavailable"
+	msgInternal         = "internal error"
+	msgNotFound         = "not found"
+)
+
+// toConnectError maps business errors onto Connect codes. Validation,
+// permission and precondition errors keep the business layer's own reason as
+// the message; infrastructure causes are logged and replaced by a generic
+// message. The original error stays attached as the cause.
+func toConnectError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -24,18 +37,22 @@ func toConnectError(err error) error {
 	switch {
 	case errors.Is(err, business.ErrValidation):
 		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
-	case errors.Is(err, business.ErrNotFound), data.ErrorIsNoRows(err):
+	case errors.Is(err, business.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, err.Error()).WithCause(err)
-	case errors.Is(err, business.ErrChainUnavailable):
-		return connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
 	case errors.Is(err, business.ErrUnauthenticated):
 		return connect.NewError(connect.CodeUnauthenticated, err.Error()).WithCause(err)
 	case errors.Is(err, business.ErrPermissionDenied):
 		return connect.NewError(connect.CodePermissionDenied, err.Error()).WithCause(err)
 	case errors.Is(err, business.ErrFailedPrecondition):
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+	case data.ErrorIsNoRows(err):
+		return connect.NewError(connect.CodeNotFound, msgNotFound).WithCause(err)
+	case errors.Is(err, business.ErrChainUnavailable):
+		util.Log(ctx).WithError(err).Warn("handlers -- chain unavailable")
+		return connect.NewError(connect.CodeUnavailable, msgChainUnavailable).WithCause(err)
 	default:
-		return connect.NewError(connect.CodeInternal, "internal error").WithCause(err)
+		util.Log(ctx).WithError(err).Error("handlers -- internal error")
+		return connect.NewError(connect.CodeInternal, msgInternal).WithCause(err)
 	}
 }
 
