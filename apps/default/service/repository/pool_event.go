@@ -59,6 +59,8 @@ func (r *poolEventRepository) ListByPool(ctx context.Context, poolAddress string
 // NavSnapshotRepository stores a pool's NAV per block.
 type NavSnapshotRepository interface {
 	datastore.BaseRepository[*models.NavSnapshot]
+	// InsertIfNew records one snapshot per (pool, block); it reports whether it was new.
+	InsertIfNew(ctx context.Context, s *models.NavSnapshot) (bool, error)
 	DeleteFromBlock(ctx context.Context, block uint64) error
 	// Series returns snapshots from fromBlock onwards in block order, at most limit.
 	Series(ctx context.Context, poolAddress string, fromBlock uint64, limit int) ([]*models.NavSnapshot, error)
@@ -82,6 +84,16 @@ func NewNavSnapshotRepository(ctx context.Context, dbPool pool.Pool, workMan wor
 func (r *navSnapshotRepository) Create(ctx context.Context, s *models.NavSnapshot) error {
 	s.PoolAddress = lowerAddr(s.PoolAddress)
 	return r.BaseRepository.Create(ctx, s)
+}
+
+func (r *navSnapshotRepository) InsertIfNew(ctx context.Context, s *models.NavSnapshot) (bool, error) {
+	s.PoolAddress = lowerAddr(s.PoolAddress)
+	s.GenID(ctx)
+	res := r.Pool().DB(ctx, false).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "pool_address"}, {Name: "block"}},
+		DoNothing: true,
+	}).Create(s)
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *navSnapshotRepository) DeleteFromBlock(ctx context.Context, block uint64) error {

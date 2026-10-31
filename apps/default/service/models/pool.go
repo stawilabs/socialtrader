@@ -76,8 +76,8 @@ func (*PoolEvent) TableName() string { return "pool_events" }
 // NavSnapshot is a pool's NAV at a block that touched it (plus hourly).
 type NavSnapshot struct {
 	data.BaseModel
-	PoolAddress string `gorm:"type:varchar(42);index:idx_nav_pool_block,priority:1"`
-	Block       uint64 `gorm:"index:idx_nav_pool_block,priority:2;index:idx_nav_block"`
+	PoolAddress string `gorm:"type:varchar(42);uniqueIndex:idx_nav_pool_block,priority:1"`
+	Block       uint64 `gorm:"uniqueIndex:idx_nav_pool_block,priority:2;index:idx_nav_block"`
 	BlockHash   string `gorm:"type:varchar(66)"`
 	NavPerShare string `gorm:"type:varchar(80)"`
 	Nav         string `gorm:"type:varchar(80)"`
