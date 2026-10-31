@@ -34,7 +34,10 @@ class TraderCard extends StatelessWidget {
               backgroundColor: STTheme.panelElevated,
               child: Text(
                 handle.replaceAll('@', '').characters.first.toUpperCase(),
-                style: const TextStyle(color: STTheme.accent, fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  color: STTheme.accent,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -44,20 +47,34 @@ class TraderCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Text(handle, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(
+                        handle,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                       if (verified) ...[
                         const SizedBox(width: 6),
-                        const Icon(Icons.verified, size: 14, color: STTheme.accent),
+                        const Icon(
+                          Icons.verified,
+                          size: 14,
+                          color: STTheme.accent,
+                        ),
                       ],
                     ],
                   ),
-                  Text(subtitle, style: const TextStyle(color: STTheme.muted, fontSize: 11)),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(color: STTheme.muted, fontSize: 11),
+                  ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
                       _metric('Win', winRate),
                       const SizedBox(width: 12),
-                      _metric('PnL', pnl, color: positive ? STTheme.green : STTheme.red),
+                      _metric(
+                        'PnL',
+                        pnl,
+                        color: positive ? STTheme.green : STTheme.red,
+                      ),
                       const SizedBox(width: 12),
                       _metric('Risk', risk),
                     ],
@@ -68,7 +85,10 @@ class TraderCard extends StatelessWidget {
             FilledButton(
               onPressed: onMimic,
               style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 backgroundColor: STTheme.accent,
               ),
               child: const Text('Mimic'),
@@ -84,7 +104,14 @@ class TraderCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(k, style: const TextStyle(color: STTheme.muted, fontSize: 9)),
-        Text(v, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12)),
+        Text(
+          v,
+          style: TextStyle(
+            color: color,
+            fontWeight: FontWeight.w700,
+            fontSize: 12,
+          ),
+        ),
       ],
     );
   }

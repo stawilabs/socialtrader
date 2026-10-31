@@ -36,9 +36,16 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.account_balance_wallet_outlined, size: 48, color: STTheme.muted),
+              const Icon(
+                Icons.account_balance_wallet_outlined,
+                size: 48,
+                color: STTheme.muted,
+              ),
               const SizedBox(height: 12),
-              const Text('Connect to view vault balances', style: TextStyle(fontWeight: FontWeight.w600)),
+              const Text(
+                'Connect to view vault balances',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
               const SizedBox(height: 8),
               const Text(
                 'Track free, reserved, and claimable balances — the same buckets used by the CLOB.',
@@ -46,7 +53,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                 style: TextStyle(color: STTheme.muted, height: 1.4),
               ),
               const SizedBox(height: 16),
-              FilledButton(onPressed: () => showConnectSheet(context), child: const Text('Connect wallet')),
+              FilledButton(
+                onPressed: () => showConnectSheet(context),
+                child: const Text('Connect wallet'),
+              ),
             ],
           ),
         ),
@@ -67,8 +77,14 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
               padding: const EdgeInsets.all(16),
               child: Column(
                 children: [
-                  const Text('No balances loaded', style: TextStyle(color: STTheme.muted)),
-                  TextButton(onPressed: state.refreshPortfolio, child: const Text('Refresh')),
+                  const Text(
+                    'No balances loaded',
+                    style: TextStyle(color: STTheme.muted),
+                  ),
+                  TextButton(
+                    onPressed: state.refreshPortfolio,
+                    child: const Text('Refresh'),
+                  ),
                 ],
               ),
             ),
@@ -84,7 +100,13 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(e.key, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                      Text(
+                        e.key,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                        ),
+                      ),
                       const SizedBox(height: 10),
                       _row('Free', b.free, STTheme.green),
                       _row('Reserved', b.reserved, STTheme.gold),
@@ -102,7 +124,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SectionHeader(title: 'Onboard (local faucet)', trailing: 'Anvil / mocks'),
+                const SectionHeader(
+                  title: 'Onboard (local faucet)',
+                  trailing: 'Anvil / mocks',
+                ),
                 const SizedBox(height: 10),
                 InputDecorator(
                   decoration: const InputDecoration(labelText: 'Token'),
@@ -115,14 +140,17 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                         DropdownMenuItem(value: 'USDC', child: Text('USDC')),
                         DropdownMenuItem(value: 'wS', child: Text('wS')),
                       ],
-                      onChanged: (v) => setState(() => faucetToken = v ?? 'USDC'),
+                      onChanged: (v) =>
+                          setState(() => faucetToken = v ?? 'USDC'),
                     ),
                   ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: amtCtrl,
-                  decoration: const InputDecoration(labelText: 'Amount (raw units)'),
+                  decoration: const InputDecoration(
+                    labelText: 'Amount (raw units)',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -156,20 +184,23 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   }
 
   Widget _row(String k, String v, Color c) => Padding(
-        padding: const EdgeInsets.only(bottom: 4),
-        child: Row(
-          children: [
-            SizedBox(width: 90, child: Text(k, style: TextStyle(color: c, fontSize: 13))),
-            Expanded(
-              child: Text(
-                v,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 90,
+          child: Text(k, style: TextStyle(color: c, fontSize: 13)),
         ),
-      );
+        Expanded(
+          child: Text(
+            v,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    ),
+  );
 
   Future<void> _run(BuildContext context, String intent) async {
     final state = context.read<AppState>();
@@ -177,7 +208,9 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     final token = state.contract(faucetToken == 'USDC' ? 'USDC' : 'wS');
     if (token == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Token address missing — load addresses from API')),
+        const SnackBar(
+          content: Text('Token address missing — load addresses from API'),
+        ),
       );
       return;
     }
@@ -193,7 +226,9 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       await state.prepareAndSend(intent, params);
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -205,9 +240,9 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     final usdc = state.balances['USDC'];
     final token = state.contract('USDC');
     if (usdc == null || token == null || usdc.claimable == '0') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No USDC claimable')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('No USDC claimable')));
       return;
     }
     setState(() => busy = true);
@@ -218,7 +253,9 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       });
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
       }
     } finally {
       if (mounted) setState(() => busy = false);

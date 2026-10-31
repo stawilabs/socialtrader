@@ -26,7 +26,8 @@ class AppState extends ChangeNotifier {
 
   Map<String, dynamic>? get selectedMarket {
     for (final m in markets) {
-      if (m['id'] == selectedMarketId || m['symbol'] == selectedMarketId) return m;
+      if (m['id'] == selectedMarketId || m['symbol'] == selectedMarketId)
+        return m;
     }
     return markets.isEmpty ? null : markets.first;
   }
@@ -49,7 +50,10 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
       markets = await api.markets();
       if (markets.isNotEmpty) {
-        final ids = markets.map((m) => m['id']?.toString() ?? '').where((s) => s.isNotEmpty).toList();
+        final ids = markets
+            .map((m) => m['id']?.toString() ?? '')
+            .where((s) => s.isNotEmpty)
+            .toList();
         if (!ids.contains(selectedMarketId)) {
           selectedMarketId = ids.first;
         }
@@ -122,10 +126,15 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  Future<String> prepareAndSend(String intent, Map<String, String> params) async {
+  Future<String> prepareAndSend(
+    String intent,
+    Map<String, String> params,
+  ) async {
     log('${intent.toUpperCase()}…');
     final p = Map<String, String>.from(params);
-    if (intent == 'place_limit' || intent == 'place_ioc' || intent == 'cancel') {
+    if (intent == 'place_limit' ||
+        intent == 'place_ioc' ||
+        intent == 'cancel') {
       p.putIfAbsent('market', () => marketId);
     }
     final tx = await api.prepare(intent, p);
@@ -138,7 +147,8 @@ class AppState extends ChangeNotifier {
     return hash;
   }
 
-  bool get isTradingLive => flags['trading'] == true && status?['matching_paused'] != true;
+  bool get isTradingLive =>
+      flags['trading'] == true && status?['matching_paused'] != true;
 
   bool get hasOnChainVerification => true; // protocol design: CLOB settlement
 }

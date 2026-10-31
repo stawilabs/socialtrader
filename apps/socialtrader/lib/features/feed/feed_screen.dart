@@ -19,7 +19,9 @@ class FeedScreen extends StatelessWidget {
       children: [
         Text(
           'Feed',
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+          style: Theme.of(
+            context,
+          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
         const Text(
@@ -40,16 +42,23 @@ class FeedScreen extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(
                   enabled ? 'Social is live' : 'Coming next',
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   enabled
                       ? 'Load /v1/social/feed'
                       : 'API exposes /v1/social/* behind the social flag. '
-                          'UI is ready in this single Flutter codebase — flip the flag when the backend ships.',
+                            'UI is ready in this single Flutter codebase — flip the flag when the backend ships.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: STTheme.muted, height: 1.4, fontSize: 13),
+                  style: const TextStyle(
+                    color: STTheme.muted,
+                    height: 1.4,
+                    fontSize: 13,
+                  ),
                 ),
               ],
             ),
@@ -65,17 +74,32 @@ class FeedScreen extends StatelessWidget {
               child: ListTile(
                 leading: CircleAvatar(
                   backgroundColor: STTheme.panelElevated,
-                  child: Text(p.$1[1].toUpperCase(), style: const TextStyle(color: STTheme.accent)),
+                  child: Text(
+                    p.$1[1].toUpperCase(),
+                    style: const TextStyle(color: STTheme.accent),
+                  ),
                 ),
-                title: Text(p.$1, style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text(p.$2, style: const TextStyle(color: STTheme.muted, fontSize: 12)),
+                title: Text(
+                  p.$1,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  p.$2,
+                  style: const TextStyle(color: STTheme.muted, fontSize: 12),
+                ),
                 trailing: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: STTheme.green.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Text('Verified', style: TextStyle(color: STTheme.green, fontSize: 10)),
+                  child: const Text(
+                    'Verified',
+                    style: TextStyle(color: STTheme.green, fontSize: 10),
+                  ),
                 ),
               ),
             ),

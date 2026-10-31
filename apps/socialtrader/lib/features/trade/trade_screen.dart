@@ -45,10 +45,7 @@ class _TradeScreenState extends State<TradeScreen> {
       onConnect: () => showConnectSheet(context),
     );
 
-    final book = OrderBookPanel(
-      book: state.book,
-      onRefresh: state.refreshBook,
-    );
+    final book = OrderBookPanel(book: state.book, onRefresh: state.refreshBook);
 
     if (wide) {
       return Padding(
@@ -179,16 +176,30 @@ class _TradeForm extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.shield_outlined, size: 14, color: STTheme.accent),
+                      Icon(
+                        Icons.shield_outlined,
+                        size: 14,
+                        color: STTheme.accent,
+                      ),
                       SizedBox(width: 6),
-                      Text('Non-custodial', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                      Text(
+                        'Non-custodial',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                        ),
+                      ),
                     ],
                   ),
                   SizedBox(height: 4),
                   Text(
                     'Your wallet signs every order. We never hold private keys. '
                     'Price = quote per 1e18 base. Unfilled limits lock vault reserves until cancel.',
-                    style: TextStyle(color: STTheme.muted, fontSize: 11, height: 1.35),
+                    style: TextStyle(
+                      color: STTheme.muted,
+                      fontSize: 11,
+                      height: 1.35,
+                    ),
                   ),
                 ],
               ),
@@ -196,8 +207,16 @@ class _TradeForm extends StatelessWidget {
             const SizedBox(height: 12),
             SegmentedButton<bool>(
               segments: const [
-                ButtonSegment(value: true, label: Text('Buy'), icon: Icon(Icons.arrow_upward, size: 16)),
-                ButtonSegment(value: false, label: Text('Sell'), icon: Icon(Icons.arrow_downward, size: 16)),
+                ButtonSegment(
+                  value: true,
+                  label: Text('Buy'),
+                  icon: Icon(Icons.arrow_upward, size: 16),
+                ),
+                ButtonSegment(
+                  value: false,
+                  label: Text('Sell'),
+                  icon: Icon(Icons.arrow_downward, size: 16),
+                ),
               ],
               selected: {isBuy},
               onSelectionChanged: (s) => onSide(s.first),
@@ -230,7 +249,10 @@ class _TradeForm extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             if (!connected)
-              FilledButton(onPressed: onConnect, child: const Text('Connect to trade'))
+              FilledButton(
+                onPressed: onConnect,
+                child: const Text('Connect to trade'),
+              )
             else ...[
               FilledButton(
                 onPressed: busy ? null : onLimit,
@@ -255,7 +277,11 @@ class _TradeForm extends StatelessWidget {
             const SizedBox(height: 10),
             const Text(
               'Orders settle on-chain. API only prepares calldata — your wallet signs.',
-              style: TextStyle(color: STTheme.muted, fontSize: 11, height: 1.35),
+              style: TextStyle(
+                color: STTheme.muted,
+                fontSize: 11,
+                height: 1.35,
+              ),
             ),
           ],
         ),

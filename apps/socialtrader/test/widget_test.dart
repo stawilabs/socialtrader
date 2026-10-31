@@ -8,14 +8,21 @@ import 'package:socialtrader/features/app_state.dart';
 
 void main() {
   testWidgets('App shell renders Discover', (tester) async {
-    final api = ApiClient(baseUrl: 'http://127.0.0.1:9'); // unreachable — offline UI
+    final api = ApiClient(
+      baseUrl: 'http://127.0.0.1:9',
+    ); // unreachable — offline UI
     final wallet = WalletService();
     final state = AppState(api: api, wallet: wallet);
 
     await tester.pumpWidget(
       MultiProvider(
         providers: [
-          Provider.value(value: const AppConfig(apiBaseUrl: 'http://127.0.0.1:9', appName: 'ST')),
+          Provider.value(
+            value: const AppConfig(
+              apiBaseUrl: 'http://127.0.0.1:9',
+              appName: 'ST',
+            ),
+          ),
           Provider.value(value: api),
           ChangeNotifierProvider.value(value: wallet),
           ChangeNotifierProvider.value(value: state),

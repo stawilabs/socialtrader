@@ -7,11 +7,15 @@ external JSAny? get _ethereum;
 Future<String> platformConnect() async {
   final eth = _ethereum;
   if (eth == null) {
-    throw StateError('No injected wallet. Install MetaMask (or another EIP-1193 wallet).');
+    throw StateError(
+      'No injected wallet. Install MetaMask (or another EIP-1193 wallet).',
+    );
   }
   final provider = eth as JSObject;
   final args = [_request('eth_requestAccounts')].toJS;
-  final result = await provider.callMethod<JSPromise>('request'.toJS, args).toDart;
+  final result = await provider
+      .callMethod<JSPromise>('request'.toJS, args)
+      .toDart;
   final list = (result as JSArray).toDart;
   if (list.isEmpty) throw StateError('No accounts returned');
   return (list.first as JSString).toDart;
@@ -38,7 +42,9 @@ Future<String> platformSendTransaction({
   final args = [
     _request('eth_sendTransaction', [tx]),
   ].toJS;
-  final result = await provider.callMethod<JSPromise>('request'.toJS, args).toDart;
+  final result = await provider
+      .callMethod<JSPromise>('request'.toJS, args)
+      .toDart;
   return (result as JSString).toDart;
 }
 

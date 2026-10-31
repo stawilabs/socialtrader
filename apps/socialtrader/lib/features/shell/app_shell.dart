@@ -23,7 +23,11 @@ class _AppShellState extends State<AppShell> {
   static const _destinations = [
     (Icons.explore_outlined, Icons.explore, 'Discover'),
     (Icons.candlestick_chart_outlined, Icons.candlestick_chart, 'Trade'),
-    (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Portfolio'),
+    (
+      Icons.account_balance_wallet_outlined,
+      Icons.account_balance_wallet,
+      'Portfolio',
+    ),
     (Icons.dynamic_feed_outlined, Icons.dynamic_feed, 'Feed'),
   ];
 
@@ -76,9 +80,9 @@ class _AppShellState extends State<AppShell> {
                     Text(
                       'ST',
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: STTheme.muted,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        color: STTheme.muted,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ],
                 ),
@@ -119,8 +123,14 @@ class _AppShellState extends State<AppShell> {
               onPressed: () => showConnectSheet(context),
               backgroundColor: STTheme.accent,
               foregroundColor: const Color(0xFF041018),
-              icon: Icon(wallet.isConnected ? Icons.check_circle : Icons.account_balance_wallet),
-              label: Text(wallet.isConnected ? wallet.shortAddress() : 'Connect'),
+              icon: Icon(
+                wallet.isConnected
+                    ? Icons.check_circle
+                    : Icons.account_balance_wallet,
+              ),
+              label: Text(
+                wallet.isConnected ? wallet.shortAddress() : 'Connect',
+              ),
             ),
     );
   }
@@ -148,9 +158,9 @@ class _TopBar extends StatelessWidget {
           Text(
             'SocialTrader',
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
-                ),
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.3,
+            ),
           ),
           const SizedBox(width: 8),
           _MarketPicker(wide: wide),
@@ -178,19 +188,34 @@ class _TopBar extends StatelessWidget {
           if (degraded)
             const Padding(
               padding: EdgeInsets.only(right: 12),
-              child: Text('DEGRADED', style: TextStyle(color: STTheme.gold, fontSize: 11)),
+              child: Text(
+                'DEGRADED',
+                style: TextStyle(color: STTheme.gold, fontSize: 11),
+              ),
             ),
           if (state.isTradingLive)
             const Padding(
               padding: EdgeInsets.only(right: 10),
-              child: Text('LIVE', style: TextStyle(color: STTheme.green, fontSize: 11, fontWeight: FontWeight.w700)),
+              child: Text(
+                'LIVE',
+                style: TextStyle(
+                  color: STTheme.green,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-          Text('chain $chain', style: const TextStyle(color: STTheme.muted, fontSize: 12)),
+          Text(
+            'chain $chain',
+            style: const TextStyle(color: STTheme.muted, fontSize: 12),
+          ),
           if (wide) ...[
             const SizedBox(width: 12),
             FilledButton.tonal(
               onPressed: () => showConnectSheet(context),
-              child: Text(wallet.isConnected ? wallet.shortAddress() : 'Connect wallet'),
+              child: Text(
+                wallet.isConnected ? wallet.shortAddress() : 'Connect wallet',
+              ),
             ),
           ],
         ],
@@ -207,7 +232,10 @@ class _MarketPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     if (state.markets.isEmpty) {
-      return Text(state.marketLabel, style: const TextStyle(color: STTheme.muted, fontSize: 12));
+      return Text(
+        state.marketLabel,
+        style: const TextStyle(color: STTheme.muted, fontSize: 12),
+      );
     }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -220,12 +248,18 @@ class _MarketPicker extends StatelessWidget {
         child: DropdownButton<String>(
           value: state.selectedMarketId,
           dropdownColor: STTheme.panel,
-          style: const TextStyle(color: STTheme.text, fontSize: 12, fontWeight: FontWeight.w600),
+          style: const TextStyle(
+            color: STTheme.text,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
           items: [
             for (final m in state.markets)
               DropdownMenuItem(
                 value: m['id']?.toString() ?? '',
-                child: Text(m['symbol']?.toString() ?? m['id']?.toString() ?? ''),
+                child: Text(
+                  m['symbol']?.toString() ?? m['id']?.toString() ?? '',
+                ),
               ),
           ],
           onChanged: (v) {

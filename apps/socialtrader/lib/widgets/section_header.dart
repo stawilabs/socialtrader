@@ -22,7 +22,10 @@ class SectionHeader extends StatelessWidget {
         ),
         if (trailing != null) ...[
           const Spacer(),
-          Text(trailing!, style: const TextStyle(color: STTheme.muted, fontSize: 11)),
+          Text(
+            trailing!,
+            style: const TextStyle(color: STTheme.muted, fontSize: 11),
+          ),
         ],
       ],
     );
