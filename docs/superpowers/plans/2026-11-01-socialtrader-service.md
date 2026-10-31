@@ -190,6 +190,16 @@ Permissions use the same `common.v1` method option as `/home/j/code/stawilabs/ch
 - [ ] **Step 1: Write failing tests**: `TestPools_PerformanceReturnAndDrawdown` (series 1.0,1.2,0.9,1.1 → return 1000 bps, drawdown 2500 bps), `TestPools_TierFinalizedOnlyBehindReorgDepth`, `TestPools_PrepareDepositBuildsCalldata`, handler round trip `TestPoolsHandler_GetMembership`.
 - [ ] **Step 2–5:** RED, implement, GREEN, commit `feat(service): pool queries, performance series and prepare endpoints`.
 
+### Task 7b: CreatePool RPC executed by the service's creator key
+
+**Files:**
+- Modify: `proto/socialtrader/v1/pools.proto` (add `rpc CreatePool(CreatePoolRequest) returns (CreatePoolResponse)`; `CreatePoolRequest{ string room_ref = 1; string market_id = 2; uint32 performance_fee_bps = 3; uint32 min_leader_skin_bps = 4; string max_tvl_quote = 5; }`; `CreatePoolResponse{ string pool = 1; string tx_hash = 2; }`; permission `pool_create`, authenticated callers only), `apps/default/config/config.go` (`PoolCreatorKeyFile string env:"POOL_CREATOR_KEY_FILE"`; empty disables the RPC with `CodeFailedPrecondition`), `pkg/chain/signer.go` (`type Signer` wrapping a go-ethereum `bind.TransactOpts` loaded from the key file; the ONLY key the service ever holds, and it holds only `POOL_CREATOR_ROLE`), `business/pools.go` (`CreatePool(ctx, profileID, req)`: leader = caller's linked wallet, required; sends `PoolFactory.createPool`, waits for the receipt, returns the pool address from `PoolCreated`), `handlers/pools.go`.
+- Test: `business/pools_create_test.go` (fake factory transactor; asserts leader is the caller's linked wallet, that an unlinked caller gets `CodeFailedPrecondition`, that fee above 2000 is rejected before sending), `pkg/chain/signer_test.go` (loads a keyfile, signs a tx for chain 14601).
+
+- [ ] **Step 1: Write failing tests.** **Step 2: RED.** **Step 3: Implement.** **Step 4: GREEN.** **Step 5: Commit** `feat(service): CreatePool with the service's pool-creator key`.
+
+Expose `socialtrader_create_pool: true|false` in the agent discovery / capabilities JSON (Task 10) so the chat app can gate its "Trading group" toggle.
+
 ### Task 8: Chat link: fact subscriber and card poster
 
 **Files:**
