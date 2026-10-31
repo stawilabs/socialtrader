@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"sync"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -334,5 +335,132 @@ func (s *IndexerTestSuite) TestIndexer_DerivedWritesRollBackWhenSnapshotWriteFai
 		require.NoError(t, err)
 		require.Zero(t, block)
 		require.Empty(t, f.emitter.kindsSeen(), "nothing is emitted for rows that were not committed")
+	})
+}
+
+// txReadRecorder wraps an IndexStore and records which handle the rewind's
+// reads went through: the store (replica) or the transaction writer.
+type txReadRecorder struct {
+	repository.IndexStore
+	mu         sync.Mutex
+	storeReads int
+	txReads    int
+}
+
+type txReadWriter struct {
+	repository.IndexWriter
+	rec *txReadRecorder
+}
+
+func (r *txReadRecorder) Transaction(
+	ctx context.Context, fn func(ctx context.Context, w repository.IndexWriter) error,
+) error {
+	return r.IndexStore.Transaction(ctx, func(ctx context.Context, w repository.IndexWriter) error {
+		return fn(ctx, txReadWriter{IndexWriter: w, rec: r})
+	})
+}
+
+func (w txReadWriter) PoolsTouchedFrom(ctx context.Context, block uint64) ([]string, error) {
+	w.rec.mu.Lock()
+	w.rec.txReads++
+	w.rec.mu.Unlock()
+	return w.IndexWriter.PoolsTouchedFrom(ctx, block)
+}
+
+func (w txReadWriter) MembershipsTouchedFrom(ctx context.Context, block uint64) ([]*models.PoolMembership, error) {
+	w.rec.mu.Lock()
+	w.rec.txReads++
+	w.rec.mu.Unlock()
+	return w.IndexWriter.MembershipsTouchedFrom(ctx, block)
+}
+
+func (s *IndexerTestSuite) TestIndexer_RewindReadsOnPrimaryWithinTransaction() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedCreatedAndDeposit()
+		rec := &txReadRecorder{IndexStore: f.repos.Store}
+		repos := f.repos
+		repos.Store = rec
+		fx := newIndexerFixture(f.ctx, f.chain, f.emitter, repos)
+		require.NoError(t, fx.indexer.Poll(f.ctx))
+
+		f.chain.removeLogsAt(12)
+		f.chain.reorg(12)
+		f.chain.pools[poolAddr].shares[memberAddr] = map[uint64]*big.Int{}
+		require.NoError(t, fx.indexer.Poll(f.ctx))
+
+		require.Equal(t, 2, rec.txReads, "touched pools and memberships are read on the transaction handle")
+		require.Zero(t, rec.storeReads)
+		holders, err := f.repos.Memberships.CountHolders(f.ctx, poolAddr.Hex())
+		require.NoError(t, err)
+		require.Zero(t, holders)
+	})
+}
+
+// failingCursorStore makes SetCursor fail so the rewind transaction rolls back.
+type failingCursorStore struct {
+	repository.IndexStore
+}
+
+type failingCursorWriter struct {
+	repository.IndexWriter
+}
+
+func (failingCursorWriter) SetCursor(context.Context, string, uint64, string) error {
+	return errors.New("injected: cursor write failed")
+}
+
+func (s failingCursorStore) Transaction(
+	ctx context.Context, fn func(ctx context.Context, w repository.IndexWriter) error,
+) error {
+	return s.IndexStore.Transaction(ctx, func(ctx context.Context, w repository.IndexWriter) error {
+		return fn(ctx, failingCursorWriter{IndexWriter: w})
+	})
+}
+
+func (s *IndexerTestSuite) TestIndexer_RewindMovesCursorAtomically() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedCreatedAndDeposit()
+		require.NoError(t, f.indexer.Poll(f.ctx))
+		_, hashBefore, err := f.repos.Cursors.Get(f.ctx, business.IndexCursorName)
+		require.NoError(t, err)
+
+		f.chain.removeLogsAt(12)
+		f.chain.reorg(12)
+		// The rescan after the rewind fails: the node goes away right after
+		// the rewind's own reads, so only the rewind transaction commits.
+		f.chain.afterFilter = func() { f.chain.callErr = errors.New("rpc down") }
+		require.Error(t, f.indexer.Poll(f.ctx))
+
+		block, hash, err := f.repos.Cursors.Get(f.ctx, business.IndexCursorName)
+		require.NoError(t, err)
+		require.Equal(t, uint64(9), block, "the cursor moves to rewindTo-1 (20 - 10 - 1) with the rewind")
+		require.Equal(t, f.chain.hash(9).Hex(), hash)
+		events, _, _ := f.counts(t)
+		require.Zero(t, events, "rows from the rewind height onwards are gone")
+
+		// With the node back the scan resumes from the rewound cursor.
+		f.chain.callErr = nil
+		require.NoError(t, f.indexer.Poll(f.ctx))
+		block, hashAfterResume, err := f.repos.Cursors.Get(f.ctx, business.IndexCursorName)
+		require.NoError(t, err)
+		require.Equal(t, uint64(20), block)
+		require.NotEqual(t, hashBefore, hashAfterResume, "the cursor carries the post-reorg head hash")
+		events, _, _ = f.counts(t)
+		require.Equal(t, 1, events, "the created event is re-indexed; the orphaned deposit is not")
+
+		// A rewind whose transaction fails leaves the cursor untouched.
+		f.chain.reorg(15)
+		repos := f.repos
+		repos.Store = failingCursorStore{IndexStore: repos.Store}
+		broken := newIndexerFixture(f.ctx, f.chain, f.emitter, repos)
+		require.ErrorContains(t, broken.indexer.Poll(f.ctx), "injected")
+		block, hash, err = f.repos.Cursors.Get(f.ctx, business.IndexCursorName)
+		require.NoError(t, err)
+		require.Equal(t, uint64(20), block)
+		require.Equal(t, hashAfterResume, hash, "a failed rewind transaction changes nothing")
+		events, _, _ = f.counts(t)
+		require.Equal(t, 1, events, "nothing was deleted either")
 	})
 }

@@ -25,17 +25,19 @@ type IndexWriter interface {
 	InsertFillIfNew(ctx context.Context, f *models.Fill) (bool, error)
 	DeleteFillsFrom(ctx context.Context, block uint64) error
 	SetCursor(ctx context.Context, name string, block uint64, hash string) error
-}
 
-// IndexStore runs the indexer's writes transactionally and answers the reads
-// a rewind needs.
-type IndexStore interface {
-	// Transaction runs fn in one database transaction.
-	Transaction(ctx context.Context, fn func(ctx context.Context, w IndexWriter) error) error
+	// Reads a rewind makes on the same (primary) handle as its deletes, so
+	// a lagging replica can never hide a row that is about to be removed.
 	// PoolsTouchedFrom lists the pools with an event at or after block.
 	PoolsTouchedFrom(ctx context.Context, block uint64) ([]string, error)
 	// MembershipsTouchedFrom lists memberships last changed at or after block.
 	MembershipsTouchedFrom(ctx context.Context, block uint64) ([]*models.PoolMembership, error)
+}
+
+// IndexStore runs the indexer's writes transactionally.
+type IndexStore interface {
+	// Transaction runs fn in one database transaction on the primary.
+	Transaction(ctx context.Context, fn func(ctx context.Context, w IndexWriter) error) error
 }
 
 type indexStore struct {
@@ -51,19 +53,6 @@ func (s *indexStore) Transaction(ctx context.Context, fn func(ctx context.Contex
 	return s.pool.DB(ctx, false).Transaction(func(tx *gorm.DB) error {
 		return fn(ctx, &indexWriter{db: tx})
 	})
-}
-
-func (s *indexStore) PoolsTouchedFrom(ctx context.Context, block uint64) ([]string, error) {
-	var pools []string
-	err := s.pool.DB(ctx, true).Model(&models.PoolEvent{}).Distinct("pool_address").
-		Where("block >= ?", block).Pluck("pool_address", &pools).Error
-	return pools, err
-}
-
-func (s *indexStore) MembershipsTouchedFrom(ctx context.Context, block uint64) ([]*models.PoolMembership, error) {
-	var rows []*models.PoolMembership
-	err := s.pool.DB(ctx, true).Where("last_block >= ?", block).Find(&rows).Error
-	return rows, err
 }
 
 // indexWriter is IndexWriter over one gorm transaction.
@@ -113,6 +102,19 @@ func (w *indexWriter) DeleteFillsFrom(_ context.Context, block uint64) error {
 
 func (w *indexWriter) SetCursor(ctx context.Context, name string, block uint64, hash string) error {
 	return setCursor(ctx, w.db, name, block, hash)
+}
+
+func (w *indexWriter) PoolsTouchedFrom(_ context.Context, block uint64) ([]string, error) {
+	var pools []string
+	err := w.db.Model(&models.PoolEvent{}).Distinct("pool_address").
+		Where("block >= ?", block).Pluck("pool_address", &pools).Error
+	return pools, err
+}
+
+func (w *indexWriter) MembershipsTouchedFrom(_ context.Context, block uint64) ([]*models.PoolMembership, error) {
+	var rows []*models.PoolMembership
+	err := w.db.Where("last_block >= ?", block).Find(&rows).Error
+	return rows, err
 }
 
 // Shared write helpers, used by the repositories and the index writer alike.

@@ -175,87 +175,113 @@ func (ix *Indexer) checkReorg(ctx context.Context, cursor uint64, cursorHash str
 
 // rewind drops every row derived from blocks at or after rewindTo and, for
 // the pools that survive, rewrites their governance fields and the touched
-// wallets' shares as they were just before rewindTo. Chain reads happen
-// first; the deletes and rewrites then commit together.
+// wallets' shares as they were just before rewindTo. The touched sets are
+// read on the transaction's own (primary) handle, the chain is read before
+// any write, and the deletes, rewrites and the cursor (rewindTo-1, or cleared
+// when rewinding to genesis) commit together, so a crash in between can never
+// leave a cursor that claims deleted data.
 func (ix *Indexer) rewind(ctx context.Context, rewindTo uint64) error {
-	touchedPools, err := ix.repos.Store.PoolsTouchedFrom(ctx, rewindTo)
-	if err != nil {
-		return fmt.Errorf("rewind: pools touched: %w", err)
-	}
-	touchedMembers, err := ix.repos.Store.MembershipsTouchedFrom(ctx, rewindTo)
-	if err != nil {
-		return fmt.Errorf("rewind: memberships touched: %w", err)
-	}
-	for _, m := range touchedMembers {
-		touchedPools = append(touchedPools, m.PoolAddress)
-	}
-
 	var (
-		poolRewrites   []*models.Pool
-		memberRewrites []*models.PoolMembership
+		cursorBlock uint64
+		cursorHash  string
 	)
 	if rewindTo > 0 {
-		at := new(big.Int).SetUint64(rewindTo - 1)
-		survivors := map[string]*models.Pool{}
-		for _, addr := range touchedPools {
-			if _, seen := survivors[addr]; seen {
-				continue
-			}
-			pool, perr := ix.repos.Pools.GetByAddress(ctx, addr)
-			if perr != nil {
-				if data.ErrorIsNoRows(perr) {
-					continue
-				}
-				return fmt.Errorf("rewind: load pool %s: %w", addr, perr)
-			}
-			if pool.CreatedBlock >= rewindTo {
-				continue // deleted below; re-indexed from PoolCreated
-			}
-			snap, serr := ix.pools.Snapshot(ctx, common.HexToAddress(addr), at)
-			if serr != nil {
-				return fmt.Errorf("%w: rewind snapshot %s: %w", ErrChainUnavailable, addr, serr)
-			}
-			applySnapshot(pool, &snap)
-			survivors[addr] = pool
-			poolRewrites = append(poolRewrites, pool)
+		hdr, err := ix.header(ctx, new(big.Int).SetUint64(rewindTo-1))
+		if err != nil {
+			return err
 		}
-		for _, m := range touchedMembers {
-			if _, ok := survivors[m.PoolAddress]; !ok {
-				continue
-			}
-			shares, queued, serr := ix.pools.Shares(ctx, common.HexToAddress(m.PoolAddress),
-				common.HexToAddress(m.Wallet), at)
-			if serr != nil {
-				return fmt.Errorf("%w: rewind shares %s/%s: %w", ErrChainUnavailable, m.PoolAddress, m.Wallet, serr)
-			}
-			memberRewrites = append(memberRewrites, &models.PoolMembership{
-				PoolAddress: m.PoolAddress, Wallet: m.Wallet, CostBasisQuote: m.CostBasisQuote,
-				Shares: shares.String(), QueuedShares: queued.String(), LastBlock: rewindTo - 1,
-			})
-		}
+		cursorBlock, cursorHash = rewindTo-1, hdr.Hash().Hex()
 	}
-
 	return ix.repos.Store.Transaction(ctx, func(ctx context.Context, w repository.IndexWriter) error {
+		poolRewrites, memberRewrites, err := ix.rewindState(ctx, w, rewindTo)
+		if err != nil {
+			return err
+		}
 		for name, del := range map[string]func(context.Context, uint64) error{
 			"pool_events": w.DeleteEventsFrom, "nav_snapshots": w.DeleteNavsFrom, "fills": w.DeleteFillsFrom,
 			"pools": w.DeletePoolsCreatedFrom, "pool_memberships": w.DeleteMembershipsFrom,
 		} {
-			if err := del(ctx, rewindTo); err != nil {
+			if err = del(ctx, rewindTo); err != nil {
 				return fmt.Errorf("rewind %s from %d: %w", name, rewindTo, err)
 			}
 		}
 		for _, p := range poolRewrites {
-			if err := w.UpsertPool(ctx, p); err != nil {
+			if err = w.UpsertPool(ctx, p); err != nil {
 				return fmt.Errorf("rewind pool %s: %w", p.Address, err)
 			}
 		}
 		for _, m := range memberRewrites {
-			if err := w.UpsertMembership(ctx, m); err != nil {
+			if err = w.UpsertMembership(ctx, m); err != nil {
 				return fmt.Errorf("rewind membership %s/%s: %w", m.PoolAddress, m.Wallet, err)
 			}
 		}
+		if err = w.SetCursor(ctx, IndexCursorName, cursorBlock, cursorHash); err != nil {
+			return fmt.Errorf("rewind cursor: %w", err)
+		}
 		return nil
 	})
+}
+
+// rewindState reads, on the transaction handle, what the rewind is about to
+// delete and computes from chain state at rewindTo-1 the rows that survive.
+func (ix *Indexer) rewindState(
+	ctx context.Context, w repository.IndexWriter, rewindTo uint64,
+) ([]*models.Pool, []*models.PoolMembership, error) {
+	touchedPools, err := w.PoolsTouchedFrom(ctx, rewindTo)
+	if err != nil {
+		return nil, nil, fmt.Errorf("rewind: pools touched: %w", err)
+	}
+	touchedMembers, err := w.MembershipsTouchedFrom(ctx, rewindTo)
+	if err != nil {
+		return nil, nil, fmt.Errorf("rewind: memberships touched: %w", err)
+	}
+	if rewindTo == 0 {
+		return nil, nil, nil // everything derived is deleted and re-indexed from genesis
+	}
+	for _, m := range touchedMembers {
+		touchedPools = append(touchedPools, m.PoolAddress)
+	}
+	at := new(big.Int).SetUint64(rewindTo - 1)
+	survivors := map[string]*models.Pool{}
+	var poolRewrites []*models.Pool
+	for _, addr := range touchedPools {
+		if _, seen := survivors[addr]; seen {
+			continue
+		}
+		pool, perr := ix.repos.Pools.GetByAddress(ctx, addr)
+		if perr != nil {
+			if data.ErrorIsNoRows(perr) {
+				continue
+			}
+			return nil, nil, fmt.Errorf("rewind: load pool %s: %w", addr, perr)
+		}
+		if pool.CreatedBlock >= rewindTo {
+			continue // deleted below; re-indexed from PoolCreated
+		}
+		snap, serr := ix.pools.Snapshot(ctx, common.HexToAddress(addr), at)
+		if serr != nil {
+			return nil, nil, fmt.Errorf("%w: rewind snapshot %s: %w", ErrChainUnavailable, addr, serr)
+		}
+		applySnapshot(pool, &snap)
+		survivors[addr] = pool
+		poolRewrites = append(poolRewrites, pool)
+	}
+	var memberRewrites []*models.PoolMembership
+	for _, m := range touchedMembers {
+		if _, ok := survivors[m.PoolAddress]; !ok {
+			continue
+		}
+		shares, queued, serr := ix.pools.Shares(ctx, common.HexToAddress(m.PoolAddress),
+			common.HexToAddress(m.Wallet), at)
+		if serr != nil {
+			return nil, nil, fmt.Errorf("%w: rewind shares %s/%s: %w", ErrChainUnavailable, m.PoolAddress, m.Wallet, serr)
+		}
+		memberRewrites = append(memberRewrites, &models.PoolMembership{
+			PoolAddress: m.PoolAddress, Wallet: m.Wallet, CostBasisQuote: m.CostBasisQuote,
+			Shares: shares.String(), QueuedShares: queued.String(), LastBlock: rewindTo - 1,
+		})
+	}
+	return poolRewrites, memberRewrites, nil
 }
 
 // batch is everything one block range produces, read from chain before any
