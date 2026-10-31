@@ -24,6 +24,9 @@ contract AssetVault is IAssetVault, AccessControl, ReentrancyGuard {
     bytes32 public constant MARKET_ADMIN_ROLE = keccak256("MARKET_ADMIN_ROLE");
     bytes32 public constant MARKET_OPERATOR_ROLE = keccak256("MARKET_OPERATOR_ROLE");
     bytes32 public constant FEE_CLAIMER_ROLE = keccak256("FEE_CLAIMER_ROLE");
+    /// @notice May bind/unbind market operators. Held by MarketFactory and governance only, never a hot key:
+    ///         whoever holds it can point an operator at user funds.
+    bytes32 public constant OPERATOR_ADMIN_ROLE = keccak256("OPERATOR_ADMIN_ROLE");
 
     struct Buckets {
         uint256 free;
@@ -46,6 +49,9 @@ contract AssetVault is IAssetVault, AccessControl, ReentrancyGuard {
 
     /// operator => allowed market/token scope
     mapping(address => OperatorScope) public operatorScope;
+
+    /// marketId => the one active operator bound to it (address(0) = none)
+    mapping(bytes32 => address) public marketOperator;
 
     /// token => sum of all buckets across users (internal liability)
     mapping(address => uint256) public totalUserLiability;
@@ -80,6 +86,7 @@ contract AssetVault is IAssetVault, AccessControl, ReentrancyGuard {
     error TokenOutOfScope();
     error MarketMismatch();
     error OperatorInactive();
+    error OperatorStillActive();
 
     constructor(address admin) {
         if (admin == address(0)) revert ZeroAddress();
@@ -104,23 +111,47 @@ contract AssetVault is IAssetVault, AccessControl, ReentrancyGuard {
     }
 
     /// @notice Bind an OrderBook (or other operator) to exactly one market and its base/quote pair.
-    /// @dev Revoke with allowed=false. Re-binding overwrites prior scope.
+    /// @dev Revoke with allowed=false. A live operator cannot be re-pointed at another market (that would
+    ///      orphan the reserves it holds); revoke first, then bind. One operator per market.
     function setMarketOperator(address operator, bytes32 marketId, address base, address quote, bool allowed)
         external
-        onlyRole(MARKET_ADMIN_ROLE)
+        onlyRole(OPERATOR_ADMIN_ROLE)
     {
         if (operator == address(0)) revert ZeroAddress();
+        OperatorScope memory prior = operatorScope[operator];
         if (allowed) {
             if (base == address(0) || quote == address(0)) revert ZeroAddress();
             // base==quote allowed only for internal/test scopes; MarketFactory rejects for real markets.
             if (marketId == bytes32(0)) revert InvalidSettle();
+            if (prior.active && prior.marketId != marketId) revert OperatorStillActive();
+            address current = marketOperator[marketId];
+            if (current != address(0) && current != operator) revert OperatorStillActive();
             operatorScope[operator] = OperatorScope({active: true, marketId: marketId, base: base, quote: quote});
+            marketOperator[marketId] = operator;
             _grantRole(MARKET_OPERATOR_ROLE, operator);
         } else {
+            if (prior.active && marketOperator[prior.marketId] == operator) {
+                delete marketOperator[prior.marketId];
+            }
             delete operatorScope[operator];
             _revokeRole(MARKET_OPERATOR_ROLE, operator);
         }
         emit MarketOperatorUpdated(operator, marketId, base, quote, allowed);
+    }
+
+    /// @notice Governance escape hatch: return reserves stranded under a market whose operator was revoked.
+    /// @dev Refused while any operator is bound to the market, so it can never undercut a live book.
+    function forceRelease(address user, address token, bytes32 marketId, uint256 amount)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        if (amount == 0) revert ZeroAmount();
+        if (marketOperator[marketId] != address(0)) revert OperatorStillActive();
+        _debitMarketReserved(user, token, marketId, amount);
+        Buckets storage b = _balances[user][token];
+        b.reserved -= amount;
+        b.free += amount;
+        emit Released(user, token, amount, msg.sender, marketId);
     }
 
     function setDepositHook(address hook) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -262,21 +293,6 @@ contract AssetVault is IAssetVault, AccessControl, ReentrancyGuard {
         b.free += amount;
 
         emit Released(user, token, amount, msg.sender, scope.marketId);
-    }
-
-    /// @notice Reclassify reserved under caller's market into claimable (liability unchanged).
-    function reclassReservedToClaimable(address from, address to, address token, uint256 amount)
-        external
-        onlyRole(MARKET_OPERATOR_ROLE)
-    {
-        if (from == address(0) || to == address(0)) revert ZeroAddress();
-        if (amount == 0) revert ZeroAmount();
-        OperatorScope memory scope = _requireOperatorToken(token);
-
-        _debitMarketReserved(from, token, scope.marketId, amount);
-        Buckets storage fromB = _balances[from][token];
-        fromB.reserved -= amount;
-        _creditClaimableInternal(to, token, amount);
     }
 
     /// @notice Atomic fill settlement with lazy maker claim.

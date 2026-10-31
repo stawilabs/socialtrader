@@ -38,6 +38,7 @@ contract AssetVaultTest is Test {
 
         vault.setTokenAllowed(address(usdc), true);
         vault.setTokenAllowed(address(wS), true);
+        vault.grantRole(vault.OPERATOR_ADMIN_ROLE(), admin);
         vault.setMarketOperator(operator, MARKET, address(wS), address(usdc), true);
         vault.grantRole(vault.FEE_CLAIMER_ROLE(), admin);
         vault.setDepositHook(address(noop));
@@ -54,6 +55,17 @@ contract AssetVaultTest is Test {
         vm.startPrank(user);
         token.approve(address(vault), amount);
         vault.deposit(address(token), amount);
+        vm.stopPrank();
+    }
+
+    /// @dev Credit `quoteAmt` USDC claimable to `maker` the only way the vault allows: through a settled fill.
+    function _fillGivingClaimable(address maker, address taker, uint256 quoteAmt) internal {
+        _deposit(maker, wS, ONE_S);
+        _deposit(taker, usdc, quoteAmt);
+        vm.startPrank(operator);
+        vault.reserve(maker, address(wS), ONE_S);
+        vault.reserve(taker, address(usdc), quoteAmt);
+        vault.settleFill(maker, taker, address(wS), address(usdc), ONE_S, quoteAmt, true, 0, 0, address(0), MARKET);
         vm.stopPrank();
     }
 
@@ -189,10 +201,6 @@ contract AssetVaultTest is Test {
         vm.expectRevert(AssetVault.InsufficientReserved.selector);
         vault.release(alice, address(usdc), 1 * ONE);
 
-        vm.prank(operator2);
-        vm.expectRevert(AssetVault.InsufficientReserved.selector);
-        vault.reclassReservedToClaimable(alice, bob, address(usdc), 1 * ONE);
-
         // Market2 can reserve free remainder under its own market
         vm.prank(operator2);
         vault.reserve(alice, address(usdc), 20 * ONE);
@@ -201,12 +209,7 @@ contract AssetVaultTest is Test {
     }
 
     function test_claimToFree_movesClaimableToFree() public {
-        _deposit(alice, usdc, 100 * ONE);
-
-        vm.startPrank(operator);
-        vault.reserve(alice, address(usdc), 20 * ONE);
-        vault.reclassReservedToClaimable(alice, bob, address(usdc), 20 * ONE);
-        vm.stopPrank();
+        _fillGivingClaimable(bob, alice, 20 * ONE);
 
         (uint256 bobFree,, uint256 bobClm) = vault.balanceOf(bob, address(usdc));
         assertEq(bobFree, 0);
@@ -231,11 +234,7 @@ contract AssetVaultTest is Test {
     }
 
     function test_claimToFree_revertsWhenPaused() public {
-        _deposit(alice, usdc, 10 * ONE);
-        vm.startPrank(operator);
-        vault.reserve(alice, address(usdc), 5 * ONE);
-        vault.reclassReservedToClaimable(alice, bob, address(usdc), 5 * ONE);
-        vm.stopPrank();
+        _fillGivingClaimable(bob, alice, 5 * ONE);
         vm.prank(admin);
         vault.setClaimToFreePaused(true);
         vm.prank(bob);

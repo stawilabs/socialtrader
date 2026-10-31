@@ -45,6 +45,7 @@ contract MarketE2ETest is Test {
         vault.setTokenAllowed(address(wS), true);
         vault.setTvlCap(address(usdc), 1_000_000e6);
         vault.setTvlCap(address(wS), 100_000e18);
+        vault.grantRole(vault.OPERATOR_ADMIN_ROLE(), admin);
         vault.setMarketOperator(address(book), MARKET, address(wS), address(usdc), true);
         vault.grantRole(vault.FEE_CLAIMER_ROLE(), address(fees));
 

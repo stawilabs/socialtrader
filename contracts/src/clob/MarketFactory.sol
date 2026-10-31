@@ -108,7 +108,7 @@ contract MarketFactory is AccessControl {
         OrderBook book = new OrderBook(msg.sender, vault, feeRouter, registry, featureGate, marketId, base, quote);
         orderBook = address(book);
 
-        // Require scoped operator grant (factory must hold vault MARKET_ADMIN_ROLE).
+        // Require scoped operator grant (factory must hold vault OPERATOR_ADMIN_ROLE).
         vault.setMarketOperator(orderBook, marketId, base, quote, true);
 
         registry.registerMarketFull(

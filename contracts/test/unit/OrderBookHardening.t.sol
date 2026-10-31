@@ -47,6 +47,7 @@ contract OrderBookHardeningTest is Test {
         book = new OrderBook(
             admin, vault, fees, registry, IFeatureGate(address(gate)), MARKET, address(wS), address(usdc)
         );
+        vault.grantRole(vault.OPERATOR_ADMIN_ROLE(), admin);
         vault.setMarketOperator(address(book), MARKET, address(wS), address(usdc), true);
         registry.registerMarket(MARKET, address(wS), address(usdc), address(book), LOT, 1e6, 32, 50_000, MAX_LEVELS);
         fees.setDefaultFees(10, 0);

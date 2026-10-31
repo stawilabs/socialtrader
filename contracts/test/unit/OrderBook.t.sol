@@ -52,6 +52,7 @@ contract OrderBookTest is Test {
         book = new OrderBook(
             admin, vault, fees, registry, IFeatureGate(address(gate)), MARKET, address(wS), address(usdc)
         );
+        vault.grantRole(vault.OPERATOR_ADMIN_ROLE(), admin);
         vault.setMarketOperator(address(book), MARKET, address(wS), address(usdc), true);
 
         registry.registerMarket(MARKET, address(wS), address(usdc), address(book), LOT, MIN_NOTIONAL, 32, 50_000, 5);

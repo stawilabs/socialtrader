@@ -79,16 +79,6 @@ contract AssetVaultHandler is Test {
         try vault.release(user, address(token), amount) {} catch {}
     }
 
-    function reclassToClaimable(uint256 fromSeed, uint256 toSeed, uint256 amount) external {
-        address from = _actor(fromSeed);
-        address to = _actor(toSeed);
-        uint256 m = vault.marketReservedOf(from, address(token), marketId);
-        if (m == 0) return;
-        amount = bound(amount, 1, m);
-        vm.prank(operator);
-        try vault.reclassReservedToClaimable(from, to, address(token), amount) {} catch {}
-    }
-
     function claimToFree(uint256 actorSeed, uint256 amount) external {
         address user = _actor(actorSeed);
         (,, uint256 claimableBal) = vault.balanceOf(user, address(token));

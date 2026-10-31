@@ -72,7 +72,4 @@ interface IAssetVault {
     ) external;
 
     function claimToFree(address token, uint256 amount) external;
-
-    /// @notice Move reserved under caller's market to claimable. Cannot touch other markets.
-    function reclassReservedToClaimable(address from, address to, address token, uint256 amount) external;
 }

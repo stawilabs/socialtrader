@@ -28,6 +28,7 @@ contract AssetVaultInvariants is Test {
         token = new MockERC20("USDC", "USDC", 6);
         vault.setTokenAllowed(address(token), true);
         // Same token as base and quote for simplified settle handler
+        vault.grantRole(vault.OPERATOR_ADMIN_ROLE(), admin);
         vault.setMarketOperator(operator, MARKET, address(token), address(token), true);
         vault.setTvlCap(address(token), 0);
         vm.stopPrank();
@@ -36,14 +37,13 @@ contract AssetVaultInvariants is Test {
 
         targetContract(address(handler));
 
-        bytes4[] memory selectors = new bytes4[](7);
+        bytes4[] memory selectors = new bytes4[](6);
         selectors[0] = handler.deposit.selector;
         selectors[1] = handler.withdraw.selector;
         selectors[2] = handler.reserve.selector;
         selectors[3] = handler.release.selector;
-        selectors[4] = handler.reclassToClaimable.selector;
-        selectors[5] = handler.claimToFree.selector;
-        selectors[6] = handler.settleSameToken.selector;
+        selectors[4] = handler.claimToFree.selector;
+        selectors[5] = handler.settleSameToken.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 

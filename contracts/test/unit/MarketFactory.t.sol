@@ -35,7 +35,7 @@ contract MarketFactoryTest is Test {
         gate.setFeature(gate.FEATURE_MATCHING(), true);
         factory = new MarketFactory(admin, vault, fees, registry, gate);
 
-        vault.grantRole(vault.MARKET_ADMIN_ROLE(), address(factory));
+        vault.grantRole(vault.OPERATOR_ADMIN_ROLE(), address(factory));
         registry.grantRole(registry.MARKET_ADMIN_ROLE(), address(factory));
         fees.grantRole(fees.FEE_ADMIN_ROLE(), address(factory));
 
