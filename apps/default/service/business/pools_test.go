@@ -101,7 +101,7 @@ func newPoolFixture(
 func (f *poolFixture) seedPool(t *testing.T, navBlocks ...uint64) *models.Pool {
 	t.Helper()
 	pool := &models.Pool{Address: poolAddr.Hex(), MarketID: marketHash.Hex(), Leader: leaderAddr.Hex(), RoomRef: "room-1",
-		PerformanceFeeBps: 1000, MinLeaderSkinBps: 500, MaxTvlQuote: "1000000", CreatedBlock: 1}
+		PerformanceFeeBps: 1000, MinLeaderSkinBps: 500, MaxTvlQuote: "1000000", CreatedBlock: 1, RoomVerified: true}
 	require.NoError(t, f.repos.Pools.Upsert(f.ctx, pool))
 	for i, b := range navBlocks {
 		_, err := f.repos.Navs.InsertIfNew(f.ctx, &models.NavSnapshot{PoolAddress: poolAddr.Hex(), Block: b,

@@ -88,3 +88,38 @@ func (s *CardsTestSuite) TestCards_FillCardFromLeaderOrder() {
 		require.Equal(t, uint64(7), posts[0].Card.Fields["block"])
 	})
 }
+
+func TestCards_RoomCardsCarryNoMemberHoldings(t *testing.T) {
+	pool := &models.Pool{Address: poolAddr.Hex(), RoomRef: roomID}
+	leave := business.LeavePromptCard(pool)
+	require.Equal(t, chat.KindPoolLeavePrompt, leave.Kind)
+	require.Equal(t, map[string]any{
+		"pool":        poolAddr.Hex(),
+		"room_ref":    roomID,
+		"redeem_path": "/v1/pools/" + poolAddr.Hex() + "/prepare-redeem",
+	}, leave.Fields, "a leave prompt names the pool and the redeem path only")
+
+	join := business.JoinPromptCard(business.PoolView{Pool: pool, MemberCount: 3}, "S/USDC")
+	for _, forbidden := range []string{"wallet_linked", "wallet", "shares", "value_quote"} {
+		require.NotContains(t, join.Fields, forbidden)
+	}
+	require.Equal(t, int64(3), join.Fields["member_count"])
+}
+
+func (s *CardsTestSuite) TestCards_SkipUnverifiedRoom() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		pf := newPoolFixture(t, ctx, dbPool, workMan)
+		pf.seedPool(t, 5)
+		require.NoError(t, pf.repos.Pools.SetRoomVerified(ctx, poolAddr.Hex(), false))
+		fake := chat.NewFake()
+		cards := business.NewCards(pf.repos.Pools, pf.svc, fake, time.Hour)
+
+		require.NoError(t, cards.PostNav(ctx, poolAddr.Hex()))
+		require.NoError(t, cards.PostNavNow(ctx, poolAddr.Hex()))
+		require.NoError(t, cards.PostFill(ctx, &models.PoolEvent{PoolAddress: poolAddr.Hex(),
+			Kind: models.PoolEventLeaderOrder, Payload: data.JSONMap{"price": "1", "baseAmount": "1"}}))
+		require.Empty(t, fake.Posts(), "no card reaches a room whose binding was never verified")
+	})
+}

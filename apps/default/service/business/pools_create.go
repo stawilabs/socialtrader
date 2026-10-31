@@ -10,6 +10,7 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
 
+	"github.com/stawilabs/socialtrader/apps/default/service/chat"
 	"github.com/stawilabs/socialtrader/apps/default/service/models"
 	"github.com/stawilabs/socialtrader/pkg/chain"
 )
@@ -36,6 +37,14 @@ type CreatePoolResult struct {
 	Pool   string
 	TxHash string
 }
+
+// roomCreatorRoles are the chat room roles allowed to bind a pool to a room.
+var roomCreatorRoles = map[string]bool{"owner": true, "admin": true}
+
+// SetChat gives CreatePool the chat client that verifies the caller runs the
+// room; nil (no chat) leaves room bindings unverifiable and CreatePool
+// disabled.
+func (s *PoolService) SetChat(poster chat.Poster) { s.chat = poster }
 
 // SetCreator enables CreatePool with the service's pool-creator key; nil
 // (no POOL_CREATOR_KEY_FILE) leaves the RPC disabled.
@@ -66,6 +75,10 @@ func (s *PoolService) CreatePool(ctx context.Context, profileID string, req Crea
 	}
 	params.Leader = common.HexToAddress(link.Wallet)
 
+	if err = s.verifyRoomBinding(ctx, params.RoomRef, profileID); err != nil {
+		return CreatePoolResult{}, err
+	}
+
 	if _, err = s.repos.Pools.GetByRoomRef(ctx, req.RoomRef); err == nil {
 		return CreatePoolResult{}, fmt.Errorf("%w: room %s already has a pool", ErrAlreadyExists, req.RoomRef)
 	} else if !data.ErrorIsNoRows(err) {
@@ -87,12 +100,35 @@ func (s *PoolService) CreatePool(ctx context.Context, profileID string, req Crea
 		MinLeaderSkinBps:  params.MinLeaderSkinBps,
 		MaxTvlQuote:       params.MaxTvlQuote.String(),
 		CreatedBlock:      res.Block,
+		RoomVerified:      true,
 	}
 	if err = s.repos.Pools.Upsert(ctx, pool); err != nil {
 		util.Log(ctx).WithError(err).WithField("pool", res.Pool.Hex()).
 			Warn("pools -- created on chain but not recorded; the indexer will pick it up")
+	} else if err = s.repos.Pools.SetRoomVerified(ctx, pool.Address, true); err != nil {
+		// Upsert never touches room_verified, so a row the indexer inserted
+		// first is verified here.
+		util.Log(ctx).WithError(err).WithField("pool", res.Pool.Hex()).Warn("pools -- could not mark room verified")
 	}
 	return CreatePoolResult{Pool: res.Pool.Hex(), TxHash: res.TxHash.Hex()}, nil
+}
+
+// verifyRoomBinding requires the caller to be an owner or admin of the chat
+// room the pool is bound to; without chat the binding cannot be verified.
+func (s *PoolService) verifyRoomBinding(ctx context.Context, roomRef, profileID string) error {
+	if s.chat == nil {
+		return fmt.Errorf("%w: room bindings cannot be verified without chat", ErrFailedPrecondition)
+	}
+	roles, err := s.chat.RoomRoles(ctx, roomRef, profileID)
+	if err != nil {
+		return fmt.Errorf("%w: room roles: %w", ErrChainUnavailable, err)
+	}
+	for _, r := range roles {
+		if roomCreatorRoles[strings.ToLower(r)] {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: only an owner or admin of room %s may bind a pool to it", ErrPermissionDenied, roomRef)
 }
 
 func (s *PoolService) createPoolParams(ctx context.Context, req CreatePoolRequest) (chain.CreatePoolParams, error) {

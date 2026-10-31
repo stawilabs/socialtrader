@@ -70,6 +70,16 @@ func (l *ChatLink) Handle(ctx context.Context, fact RoomEventFact) error {
 	if pool == nil {
 		return l.deps.Facts.MarkHandled(ctx, fact.EventID, "unknown pool "+fact.GroupID)
 	}
+	if !pool.RoomVerified {
+		util.Log(ctx).WithFields(map[string]any{"pool": pool.Address, "event_id": fact.EventID}).
+			Debug("chat link -- pool room binding unverified; fact dropped")
+		return l.deps.Facts.MarkHandled(ctx, fact.EventID, "pool room binding unverified")
+	}
+	// Only the pool's own room may drive its cards, and cards only ever go
+	// to that room, whatever room the fact claims to come from.
+	if !strings.EqualFold(strings.TrimSpace(fact.RoomID), pool.RoomRef) {
+		return l.deps.Facts.MarkHandled(ctx, fact.EventID, "fact from unbound room "+fact.RoomID)
+	}
 
 	switch action {
 	case RoomChangeMemberAdded:
@@ -77,7 +87,7 @@ func (l *ChatLink) Handle(ctx context.Context, fact RoomEventFact) error {
 	case RoomChangeMemberRemoved:
 		err = l.memberRemoved(ctx, fact, pool)
 	case RoomChangeRoleChanged:
-		err = l.deps.Poster.PostCard(ctx, fact.RoomID,
+		err = l.deps.Poster.PostCard(ctx, pool.RoomRef,
 			NoticeCard(pool, "A room role changed. Replacing the pool's leader on chain is a governance action."))
 	default:
 		return l.deps.Facts.MarkHandled(ctx, fact.EventID, "")
@@ -117,7 +127,7 @@ func (l *ChatLink) resolvePool(ctx context.Context, fact RoomEventFact) (*models
 }
 
 func (l *ChatLink) memberAdded(ctx context.Context, fact RoomEventFact, pool *models.Pool) error {
-	profiles, err := l.deps.Poster.ResolveProfiles(ctx, fact.RoomID, fact.RoomChange.TargetSubscriptionIDs)
+	profiles, err := l.deps.Poster.ResolveProfiles(ctx, pool.RoomRef, fact.RoomChange.TargetSubscriptionIDs)
 	if err != nil {
 		return err
 	}
@@ -135,8 +145,7 @@ func (l *ChatLink) memberAdded(ctx context.Context, fact RoomEventFact, pool *mo
 		if lerr != nil && !data.ErrorIsNoRows(lerr) {
 			return fmt.Errorf("load wallet link: %w", lerr)
 		}
-		walletLinked := link != nil
-		if walletLinked {
+		if link != nil {
 			m, merr := l.deps.PoolService.Membership(ctx, pool.Address, link.Wallet)
 			if merr != nil {
 				return merr
@@ -145,7 +154,7 @@ func (l *ChatLink) memberAdded(ctx context.Context, fact RoomEventFact, pool *mo
 				continue // already committed; nothing to prompt
 			}
 		}
-		if err = l.deps.Poster.PostCard(ctx, fact.RoomID, JoinPromptCard(view, symbol, walletLinked)); err != nil {
+		if err = l.deps.Poster.PostCard(ctx, pool.RoomRef, JoinPromptCard(view, symbol)); err != nil {
 			return err
 		}
 	}
@@ -153,7 +162,7 @@ func (l *ChatLink) memberAdded(ctx context.Context, fact RoomEventFact, pool *mo
 }
 
 func (l *ChatLink) memberRemoved(ctx context.Context, fact RoomEventFact, pool *models.Pool) error {
-	profiles, err := l.deps.Poster.ResolveProfiles(ctx, fact.RoomID, fact.RoomChange.TargetSubscriptionIDs)
+	profiles, err := l.deps.Poster.ResolveProfiles(ctx, pool.RoomRef, fact.RoomChange.TargetSubscriptionIDs)
 	if err != nil {
 		return err
 	}
@@ -176,7 +185,7 @@ func (l *ChatLink) memberRemoved(ctx context.Context, fact RoomEventFact, pool *
 		if bigOrZero(m.Shares).Sign() == 0 {
 			continue
 		}
-		if err = l.deps.Poster.PostCard(ctx, fact.RoomID, LeavePromptCard(m)); err != nil {
+		if err = l.deps.Poster.PostCard(ctx, pool.RoomRef, LeavePromptCard(pool)); err != nil {
 			return err
 		}
 	}

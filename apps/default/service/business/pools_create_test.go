@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/stawilabs/socialtrader/apps/default/service/business"
+	"github.com/stawilabs/socialtrader/apps/default/service/chat"
 	"github.com/stawilabs/socialtrader/apps/default/service/models"
 	"github.com/stawilabs/socialtrader/apps/default/tests"
 	"github.com/stawilabs/socialtrader/pkg/chain"
@@ -51,6 +52,8 @@ func (s *PoolCreateTestSuite) TestCreatePool() {
 		ps := newPoolFixture(t, ctx, dbPool, workMan)
 		creator := &fakeCreator{pool: poolAddr}
 		ps.svc.SetCreator(creator)
+		chatFake := chat.NewFake()
+		ps.svc.SetChat(chatFake)
 		market := sUSDC()
 		market.MarketID = marketHash.Hex()
 
@@ -69,6 +72,8 @@ func (s *PoolCreateTestSuite) TestCreatePool() {
 
 		_, err = ps.repos.Links.Link(ctx, leaderProfile, leaderAddr.Hex())
 		require.NoError(t, err)
+		chatFake.SetRoles("room-1", leaderProfile, []string{"owner"})
+		chatFake.SetRoles("room-2", leaderProfile, []string{"admin", "member"})
 
 		// Fee above the contract's cap is refused before anything is sent.
 		tooHigh := req
@@ -107,6 +112,7 @@ func (s *PoolCreateTestSuite) TestCreatePool() {
 		require.NoError(t, err)
 		require.Equal(t, leaderAddr.Hex(), common.HexToAddress(pool.Leader).Hex())
 		require.Equal(t, uint64(42), pool.CreatedBlock)
+		require.True(t, pool.RoomVerified, "a pool created through the service has a verified room binding")
 
 		// A room has one pool.
 		_, err = ps.svc.CreatePool(ctx, leaderProfile, req)
@@ -119,6 +125,41 @@ func (s *PoolCreateTestSuite) TestCreatePool() {
 		_, err = ps.svc.CreatePool(ctx, leaderProfile, byHash)
 		require.NoError(t, err)
 		require.Len(t, creator.calls, 2)
+	})
+}
+
+func (s *PoolCreateTestSuite) TestPools_CreatePoolRequiresRoomOwnerOrAdmin() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		ps := newPoolFixture(t, ctx, dbPool, workMan)
+		creator := &fakeCreator{pool: poolAddr}
+		ps.svc.SetCreator(creator)
+		chatFake := chat.NewFake()
+		ps.svc.SetChat(chatFake)
+		profile := util.IDString()
+		_, err := ps.repos.Links.Link(ctx, profile, leaderAddr.Hex())
+		require.NoError(t, err)
+		req := business.CreatePoolRequest{RoomRef: "room-9", MarketID: "S_USDC"}
+
+		// Not in the room at all.
+		_, err = ps.svc.CreatePool(ctx, profile, req)
+		require.ErrorIs(t, err, business.ErrPermissionDenied)
+		// A plain member.
+		chatFake.SetRoles("room-9", profile, []string{"member"})
+		_, err = ps.svc.CreatePool(ctx, profile, req)
+		require.ErrorIs(t, err, business.ErrPermissionDenied)
+		require.Empty(t, creator.calls, "nothing is sent for a caller who does not run the room")
+
+		chatFake.SetRoles("room-9", profile, []string{"admin"})
+		_, err = ps.svc.CreatePool(ctx, profile, req)
+		require.NoError(t, err)
+		require.Len(t, creator.calls, 1)
+
+		// Without chat the binding cannot be verified at all.
+		ps.svc.SetChat(nil)
+		_, err = ps.svc.CreatePool(ctx, profile, business.CreatePoolRequest{RoomRef: "room-10", MarketID: "S_USDC"})
+		require.ErrorIs(t, err, business.ErrFailedPrecondition)
 	})
 }
 

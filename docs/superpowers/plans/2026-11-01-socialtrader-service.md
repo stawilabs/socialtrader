@@ -199,8 +199,8 @@ Permissions use the same `common.v1` method option as `/home/j/code/stawilabs/ch
 **Interfaces:**
 - Fact payload: copy the JSON struct from `/home/j/code/stawilabs/chat-socialtrader/apps/default/service/events/room_event_published.go` into `business/chatfact.go` as `type RoomEventFact` (fields `event_id, room_id, group_id, subscription_id, profile_id, room_event_type, payload_type, sent_at, room_change{action, actor_subscription_id, target_subscription_ids}`).
 - `Card` is sent as `RoomEvent{Type: ROOM_EVENT_TYPE_MESSAGE, Text: TextContent{Body: <json>, Format: "json"}}` where body is `{"socialtrader":{"kind":"pool_join_prompt"|"pool_leave_prompt"|"pool_nav"|"pool_fill","v":1, ...}}`. Exact shapes:
-  - `pool_join_prompt`: `{pool, market_symbol, nav_per_share, member_count, suggested_assets, wallet_linked bool, deposit_path:"/v1/pools/{pool}/prepare-deposit"}`
-  - `pool_leave_prompt`: `{pool, shares, value_quote, redeem_path}`
+  - `pool_join_prompt`: `{pool, market_symbol, nav_per_share, member_count, suggested_assets, deposit_path:"/v1/pools/{pool}/prepare-deposit"}` (no per-member fields: the app resolves its own position through authenticated `GetMembership`)
+  - `pool_leave_prompt`: `{pool, room_ref, redeem_path}` (never shares or value: holdings are not posted into a room)
   - `pool_nav`: `{pool, nav, nav_per_share, return_bps, tier, as_of_block}`
   - `pool_fill`: `{pool, side, price, base_amount, quote_amount, tx_hash, block}`
 - `ChatLink.Handle(ctx, fact RoomEventFact) error`: insert `ChatFact` (drop if duplicate); resolve `group_id` → pool via `PoolRepository.GetByRoomRef` or by address (drop if unknown, mark handled); on `MEMBER_ADDED` resolve target profiles → wallets → post one `pool_join_prompt` per target (suggested_assets empty; the app fills the default); on `MEMBER_REMOVED` post `pool_leave_prompt` for targets holding shares; mark handled; return error only on transport failure to chat (so the queue redelivers).

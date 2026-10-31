@@ -84,12 +84,9 @@ func (s *ChatLinkTestSuite) TestChatLink_MemberAddedPostsJoinPrompt() {
 			require.Contains(t, p.Card.Fields, "nav_per_share")
 			require.Contains(t, p.Card.Fields, "member_count")
 		}
-		linkedFlags := map[bool]int{}
 		for _, p := range posts {
-			linkedFlags[p.Card.Fields["wallet_linked"].(bool)]++
+			require.NotContains(t, p.Card.Fields, "wallet_linked", "a room card never reveals a member's wallet state")
 		}
-		require.Equal(t, 1, linkedFlags[true])
-		require.Equal(t, 1, linkedFlags[false])
 
 		body, err := posts[0].Card.Body()
 		require.NoError(t, err)
@@ -174,9 +171,10 @@ func (s *ChatLinkTestSuite) TestChatLink_MemberRemovedOnlyForShareholders() {
 		posts := f.fake.Posts()
 		require.Len(t, posts, 1, "only the wallet holding shares gets a leave prompt")
 		require.Equal(t, chat.KindPoolLeavePrompt, posts[0].Card.Kind)
-		require.Equal(t, "500000", posts[0].Card.Fields["shares"])
-		require.Equal(t, "500000", posts[0].Card.Fields["value_quote"])
 		require.Equal(t, "/v1/pools/"+poolAddr.Hex()+"/prepare-redeem", posts[0].Card.Fields["redeem_path"])
+		require.Equal(t, roomID, posts[0].Card.Fields["room_ref"])
+		require.NotContains(t, posts[0].Card.Fields, "shares", "holdings are never posted into the room")
+		require.NotContains(t, posts[0].Card.Fields, "value_quote")
 	})
 }
 
@@ -211,5 +209,43 @@ func (s *ChatLinkTestSuite) TestChatLink_TransportErrorIsReturned() {
 		require.Len(t, f.fake.Posts(), 1)
 		require.NoError(t, f.link.Handle(f.ctx, fact))
 		require.Len(t, f.fake.Posts(), 1)
+	})
+}
+
+func (s *ChatLinkTestSuite) TestChatLink_DropsFactFromUnboundRoom() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep)
+		f.fake.SetProfiles("room-other", map[string]string{"sub-a": util.IDString()})
+		fact := memberFact("ev-unbound", poolAddr.Hex(), "ROOM_CHANGE_ACTION_MEMBER_ADDED", "sub-a")
+		fact.RoomID = "room-other"
+
+		require.NoError(t, f.link.Handle(f.ctx, fact))
+		require.Empty(t, f.fake.Posts(), "a fact from a room that is not the pool's room posts nothing")
+		stored, err := f.facts.GetByEventID(f.ctx, "ev-unbound")
+		require.NoError(t, err)
+		require.True(t, stored.Handled)
+		require.Contains(t, stored.LastError, "unbound room")
+
+		// Cards always go to the pool's own room, whatever the fact says.
+		f.fake.SetProfiles(roomID, map[string]string{"sub-b": util.IDString()})
+		ok := memberFact("ev-bound", poolAddr.Hex(), "ROOM_CHANGE_ACTION_MEMBER_ADDED", "sub-b")
+		ok.RoomID = "ROOM-1"
+		require.NoError(t, f.link.Handle(f.ctx, ok))
+		require.Len(t, f.fake.Posts(), 1)
+		require.Equal(t, roomID, f.fake.Posts()[0].RoomID)
+	})
+}
+
+func (s *ChatLinkTestSuite) TestChatLink_SkipsUnverifiedPool() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep)
+		require.NoError(t, f.pools.repos.Pools.SetRoomVerified(f.ctx, poolAddr.Hex(), false))
+		f.fake.SetProfiles(roomID, map[string]string{"sub-a": util.IDString()})
+
+		require.NoError(t, f.link.Handle(f.ctx, memberFact("ev-unv", poolAddr.Hex(), "ROOM_CHANGE_ACTION_MEMBER_ADDED", "sub-a")))
+		require.Empty(t, f.fake.Posts(), "an unverified room binding gets no cards")
+		stored, err := f.facts.GetByEventID(f.ctx, "ev-unv")
+		require.NoError(t, err)
+		require.True(t, stored.Handled)
 	})
 }

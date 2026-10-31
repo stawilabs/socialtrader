@@ -18,6 +18,10 @@ type Pool struct {
 	MaxTvlQuote       string `gorm:"type:varchar(80)"`
 	Paused            bool
 	CreatedBlock      uint64
+	// RoomVerified is true only when the service itself bound the pool to
+	// RoomRef after checking that the creator ran the room. Pools the indexer
+	// discovers on chain stay unverified and get no cards.
+	RoomVerified bool
 	// LastNavCardAt is when the last pool_nav card was posted; the card
 	// poster bounds cards to one per NavCardIntervalSeconds.
 	LastNavCardAt *time.Time

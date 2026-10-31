@@ -10,6 +10,7 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/security"
 
+	"github.com/stawilabs/socialtrader/apps/default/service/chat"
 	"github.com/stawilabs/socialtrader/apps/default/service/models"
 	"github.com/stawilabs/socialtrader/apps/default/service/repository"
 	"github.com/stawilabs/socialtrader/pkg/chain"
@@ -71,6 +72,7 @@ type PoolService struct {
 	head       HeadSource
 	reorgDepth uint64
 	creator    chain.PoolCreator
+	chat       chat.Poster
 }
 
 // NewPoolService creates the pool service. head may be nil (everything is

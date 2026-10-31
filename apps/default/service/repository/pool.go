@@ -23,6 +23,8 @@ type PoolRepository interface {
 	ListActive(ctx context.Context) ([]*models.Pool, error)
 	// SetNavCardAt records when a pool_nav card was last posted.
 	SetNavCardAt(ctx context.Context, address string, at time.Time) error
+	// SetRoomVerified records whether the pool's room binding was verified.
+	SetRoomVerified(ctx context.Context, address string, verified bool) error
 }
 
 type poolRepository struct {
@@ -69,6 +71,11 @@ func (r *poolRepository) ListActive(ctx context.Context) ([]*models.Pool, error)
 func (r *poolRepository) SetNavCardAt(ctx context.Context, address string, at time.Time) error {
 	return r.Pool().DB(ctx, false).Table("pools").Where("address = ?", lowerAddr(address)).
 		Updates(map[string]any{"last_nav_card_at": at, colModifiedAt: time.Now()}).Error
+}
+
+func (r *poolRepository) SetRoomVerified(ctx context.Context, address string, verified bool) error {
+	return r.Pool().DB(ctx, false).Table("pools").Where("address = ?", lowerAddr(address)).
+		Updates(map[string]any{"room_verified": verified, colModifiedAt: time.Now()}).Error
 }
 
 // PoolMembershipRepository stores each wallet's shares per pool.

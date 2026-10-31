@@ -67,6 +67,9 @@ type Poster interface {
 	// ResolveProfiles maps the given subscription ids of a room to profile ids.
 	// Subscriptions that are not in the room are absent from the result.
 	ResolveProfiles(ctx context.Context, roomID string, subscriptionIDs []string) (map[string]string, error)
+	// RoomRoles returns the roles profileID holds in roomID; nil when it is
+	// not a member.
+	RoomRoles(ctx context.Context, roomID, profileID string) ([]string, error)
 }
 
 // Client is the Poster over ChatService.
@@ -149,6 +152,28 @@ func (c *Client) ResolveProfiles(
 	}
 }
 
+// RoomRoles pages through the room's subscriptions for the profile.
+func (c *Client) RoomRoles(ctx context.Context, roomID, profileID string) ([]string, error) {
+	cursor := &commonv1.PageCursor{Limit: pageSize}
+	for {
+		res, err := c.cli.SearchRoomSubscriptions(ctx, &chatv1.SearchRoomSubscriptionsRequest{
+			RoomId: roomID, Cursor: cursor,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: search subscriptions: %w", ErrChatUnavailable, err)
+		}
+		for _, m := range res.GetMembers() {
+			if m.GetMember().GetProfileId() == profileID {
+				return m.GetRoles(), nil
+			}
+		}
+		if res.GetNextCursor() == "" || len(res.GetMembers()) == 0 {
+			return nil, nil
+		}
+		cursor = &commonv1.PageCursor{Limit: pageSize, Page: res.GetNextCursor()}
+	}
+}
+
 // Noop is the Poster of a deployment without chat (CHAT_SERVICE_URI empty):
 // cards are logged and dropped, nothing is resolved.
 type Noop struct{}
@@ -164,3 +189,6 @@ func (Noop) PostCard(ctx context.Context, roomID string, card Card) error {
 func (Noop) ResolveProfiles(context.Context, string, []string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
+
+// RoomRoles knows no rooms.
+func (Noop) RoomRoles(context.Context, string, string) ([]string, error) { return nil, nil }

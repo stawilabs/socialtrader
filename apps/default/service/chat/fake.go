@@ -17,13 +17,14 @@ type Fake struct {
 	mu       sync.Mutex
 	posts    []Posted
 	profiles map[string]map[string]string
+	roles    map[string]map[string][]string
 	resolves []string
 	postErr  error
 }
 
 // NewFake creates an empty fake.
 func NewFake() *Fake {
-	return &Fake{profiles: map[string]map[string]string{}}
+	return &Fake{profiles: map[string]map[string]string{}, roles: map[string]map[string][]string{}}
 }
 
 // SetProfiles scripts a room's subscription id -> profile id table.
@@ -31,6 +32,23 @@ func (f *Fake) SetProfiles(roomID string, subs map[string]string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.profiles[roomID] = subs
+}
+
+// SetRoles scripts the roles a profile holds in a room.
+func (f *Fake) SetRoles(roomID, profileID string, roles []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.roles[roomID] == nil {
+		f.roles[roomID] = map[string][]string{}
+	}
+	f.roles[roomID][profileID] = roles
+}
+
+// RoomRoles answers from the scripted table.
+func (f *Fake) RoomRoles(_ context.Context, roomID, profileID string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.roles[roomID][profileID], nil
 }
 
 // FailPosts makes every PostCard return err (nil restores success).

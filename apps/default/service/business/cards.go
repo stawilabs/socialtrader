@@ -41,6 +41,10 @@ func (c *Cards) PostNav(ctx context.Context, poolAddr string) error {
 	if err != nil {
 		return fmt.Errorf("load pool %s: %w", poolAddr, err)
 	}
+	if !pool.RoomVerified {
+		util.Log(ctx).WithField("pool", pool.Address).Debug("cards -- room binding unverified; nav card skipped")
+		return nil
+	}
 	if pool.LastNavCardAt != nil && c.now().Sub(*pool.LastNavCardAt) < c.interval {
 		return nil
 	}
@@ -52,6 +56,10 @@ func (c *Cards) PostNavNow(ctx context.Context, poolAddr string) error {
 	pool, err := c.pools.GetByAddress(ctx, poolAddr)
 	if err != nil {
 		return fmt.Errorf("load pool %s: %w", poolAddr, err)
+	}
+	if !pool.RoomVerified {
+		util.Log(ctx).WithField("pool", pool.Address).Debug("cards -- room binding unverified; nav card skipped")
+		return nil
 	}
 	return c.postNav(ctx, pool)
 }
@@ -81,11 +89,17 @@ func (c *Cards) PostFill(ctx context.Context, event *models.PoolEvent) error {
 	if err != nil {
 		return fmt.Errorf("load pool %s: %w", event.PoolAddress, err)
 	}
+	if !pool.RoomVerified {
+		util.Log(ctx).WithField("pool", pool.Address).Debug("cards -- room binding unverified; fill card skipped")
+		return nil
+	}
 	return c.poster.PostCard(ctx, pool.RoomRef, FillCard(pool, event))
 }
 
-// JoinPromptCard asks a new room member to link a wallet and commit.
-func JoinPromptCard(view PoolView, marketSymbol string, walletLinked bool) chat.Card {
+// JoinPromptCard asks a new room member to link a wallet and commit. It
+// carries pool-level facts only; the member's own position comes from the
+// authenticated GetMembership, never from a room card.
+func JoinPromptCard(view PoolView, marketSymbol string) chat.Card {
 	addr := common.HexToAddress(view.Pool.Address).Hex()
 	fields := map[string]any{
 		"pool":             addr,
@@ -93,7 +107,6 @@ func JoinPromptCard(view PoolView, marketSymbol string, walletLinked bool) chat.
 		"nav_per_share":    "0",
 		"member_count":     view.MemberCount,
 		"suggested_assets": "",
-		"wallet_linked":    walletLinked,
 		"deposit_path":     "/v1/pools/" + addr + "/prepare-deposit",
 	}
 	if view.Nav != nil {
@@ -102,13 +115,14 @@ func JoinPromptCard(view PoolView, marketSymbol string, walletLinked bool) chat.
 	return chat.Card{Kind: chat.KindPoolJoinPrompt, Fields: fields}
 }
 
-// LeavePromptCard offers a departing shareholder a prepared redeem.
-func LeavePromptCard(m MembershipView) chat.Card {
+// LeavePromptCard offers a departing shareholder a prepared redeem. It names
+// the pool and the redeem path only: holdings are never posted into a room.
+func LeavePromptCard(pool *models.Pool) chat.Card {
+	addr := common.HexToAddress(pool.Address).Hex()
 	return chat.Card{Kind: chat.KindPoolLeavePrompt, Fields: map[string]any{
-		"pool":        m.Pool,
-		"shares":      m.Shares,
-		"value_quote": m.ValueQuote,
-		"redeem_path": "/v1/pools/" + m.Pool + "/prepare-redeem",
+		"pool":        addr,
+		"room_ref":    pool.RoomRef,
+		"redeem_path": "/v1/pools/" + addr + "/prepare-redeem",
 	}}
 }
 
