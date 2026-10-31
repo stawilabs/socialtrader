@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Addresses is the deploy artifact consumed by API and clients.
+// Addresses is the deploy artifact consumed by the service and clients.
 type Addresses struct {
 	ChainID   int64             `json:"chainId"`
 	Network   string            `json:"network"`
@@ -21,10 +21,9 @@ type Market struct {
 	OrderBook string `json:"orderBook"`
 }
 
+// LoadAddresses reads the deploy artifact at path. An empty path yields an
+// empty anvil deployment for development.
 func LoadAddresses(path string) (Addresses, error) {
-	if path == "" {
-		path = os.Getenv("ADDRESSES_FILE")
-	}
 	if path == "" {
 		return Addresses{
 			ChainID:   31337,
@@ -50,6 +49,17 @@ func LoadAddresses(path string) (Addresses, error) {
 	return a, nil
 }
 
+// IsLocal reports whether the deployment is a local development chain, where
+// the mock token faucet may be offered.
+func (a Addresses) IsLocal() bool {
+	switch strings.ToLower(a.Network) {
+	case "anvil", "local", "local-e2e":
+		return true
+	}
+	return a.ChainID == 31337
+}
+
+// Hash returns a short stable fingerprint of the contract addresses.
 func (a Addresses) Hash() string {
 	b, _ := json.Marshal(a.Contracts)
 	// short stable fingerprint

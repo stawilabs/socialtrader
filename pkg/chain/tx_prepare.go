@@ -33,24 +33,13 @@ type Preparer struct {
 	ercABI  abi.ABI
 }
 
+// NewPreparer creates a preparer for the deployment in addrs.
 func NewPreparer(addrs Addresses) (*Preparer, error) {
-	ob, err := orderBookABI()
-	if err != nil {
-		return nil, err
-	}
-	v, err := vaultABI()
-	if err != nil {
-		return nil, err
-	}
-	e, err := ERC20ABI()
-	if err != nil {
-		return nil, err
-	}
 	cid := addrs.ChainID
 	if cid == 0 {
-		cid = 31337
+		return nil, fmt.Errorf("addresses: chainId is required")
 	}
-	return &Preparer{Addrs: addrs, ChainID: cid, obABI: ob, vABI: v, ercABI: e}, nil
+	return &Preparer{Addrs: addrs, ChainID: cid, obABI: orderBookABI, vABI: vaultABI, ercABI: erc20ABI}, nil
 }
 
 func (p *Preparer) Prepare(req PrepareRequest) (PreparedTx, error) {
@@ -69,7 +58,10 @@ func (p *Preparer) Prepare(req PrepareRequest) (PreparedTx, error) {
 		return p.placeIoc(req.Params)
 	case "cancel":
 		return p.cancel(req.Params)
-	case "mint": // mock token faucet for local onboarding
+	case "mint": // mock token faucet, local networks only
+		if !p.Addrs.IsLocal() {
+			return PreparedTx{}, fmt.Errorf("intent mint is only available on local networks")
+		}
 		return p.mint(req.Params)
 	default:
 		return PreparedTx{}, fmt.Errorf("unknown intent %q", req.Intent)

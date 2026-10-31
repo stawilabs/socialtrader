@@ -8,7 +8,6 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/ethclient"
 )
 
 // BookLevel is one price level.
@@ -41,53 +40,34 @@ type SolvencyReport struct {
 
 // Reader reads OrderBook + AssetVault state via eth_call.
 type Reader struct {
-	client *ethclient.Client
+	client Backend
 	book   common.Address
 	vault  common.Address
 	obABI  abi.ABI
 	vABI   abi.ABI
 	ercABI abi.ABI
-	rpcURL string
 }
 
-func NewReader(rpcURL string, bookAddr, vaultAddr string) (*Reader, error) {
-	if rpcURL == "" {
-		return nil, fmt.Errorf("rpc url required")
+// NewReader creates a reader for one book over a shared backend.
+func NewReader(backend Backend, bookAddr, vaultAddr string) (*Reader, error) {
+	if backend == nil {
+		return nil, fmt.Errorf("chain backend required")
 	}
-	client, err := ethclient.Dial(rpcURL)
-	if err != nil {
-		return nil, err
-	}
-	obABI, err := orderBookABI()
-	if err != nil {
-		return nil, err
-	}
-	vABI, err := vaultABI()
-	if err != nil {
-		return nil, err
-	}
-	eABI, err := ERC20ABI()
-	if err != nil {
-		return nil, err
+	if !common.IsHexAddress(bookAddr) || !common.IsHexAddress(vaultAddr) {
+		return nil, fmt.Errorf("order book and vault addresses required")
 	}
 	return &Reader{
-		client: client,
+		client: backend,
 		book:   common.HexToAddress(bookAddr),
 		vault:  common.HexToAddress(vaultAddr),
-		obABI:  obABI,
-		vABI:   vABI,
-		ercABI: eABI,
-		rpcURL: rpcURL,
+		obABI:  orderBookABI,
+		vABI:   vaultABI,
+		ercABI: erc20ABI,
 	}, nil
 }
 
-func (r *Reader) Close() {
-	if r.client != nil {
-		r.client.Close()
-	}
-}
-
-func (r *Reader) RPCURL() string { return r.rpcURL }
+// Book returns the order book address this reader serves.
+func (r *Reader) Book() common.Address { return r.book }
 
 func (r *Reader) TopOfBook(ctx context.Context, limit uint8) (BookSnapshot, error) {
 	if limit == 0 {
@@ -194,10 +174,6 @@ func (r *Reader) BalanceOf(ctx context.Context, user, token string) (Balance, er
 		Reserved:  vals[1].(*big.Int).String(),
 		Claimable: vals[2].(*big.Int).String(),
 	}, nil
-}
-
-func (r *Reader) ChainID(ctx context.Context) (*big.Int, error) {
-	return r.client.ChainID(ctx)
 }
 
 func (r *Reader) BlockNumber(ctx context.Context) (uint64, error) {

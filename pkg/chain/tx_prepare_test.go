@@ -37,7 +37,7 @@ func TestPreparer_DepositAndPlaceLimit(t *testing.T) {
 
 func TestPreparer_SymbolAlias(t *testing.T) {
 	p, err := NewPreparer(Addresses{
-		ChainID: 1,
+		ChainID: 14601,
 		Contracts: map[string]string{
 			"AssetVault": "0x1111111111111111111111111111111111111111",
 			"USDC":       "0x3333333333333333333333333333333333333333",
