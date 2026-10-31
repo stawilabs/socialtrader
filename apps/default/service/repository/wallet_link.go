@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/pitabwire/frame/v3/datastore"
@@ -18,7 +19,8 @@ type WalletLinkRepository interface {
 	GetByProfile(ctx context.Context, profileID string) (*models.WalletLink, error)
 	GetByWallet(ctx context.Context, wallet string) (*models.WalletLink, error)
 	// Link binds the wallet to the profile, replacing any existing link of
-	// either the profile or the wallet.
+	// either the profile or the wallet. When the wallet moves from another
+	// profile the new row records that profile and the move time.
 	Link(ctx context.Context, profileID, wallet string) (*models.WalletLink, error)
 }
 
@@ -62,6 +64,22 @@ func (r *walletLinkRepository) Link(ctx context.Context, profileID, wallet strin
 	}
 	row.GenID(ctx)
 	err := r.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		var existing models.WalletLink
+		found := true
+		if err := tx.Where("wallet_lower = ?", row.WalletLower).First(&existing).Error; err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			found = false
+		}
+		if found {
+			if existing.ProfileID == profileID {
+				row.PreviousProfileID, row.MovedAt = existing.PreviousProfileID, existing.MovedAt
+			} else {
+				moved := row.LinkedAt
+				row.PreviousProfileID, row.MovedAt = existing.ProfileID, &moved
+			}
+		}
 		// Both sides are unique, so the earlier links of this profile and of
 		// this wallet go first; a hard delete keeps the unique indexes free.
 		if err := tx.Unscoped().Where("profile_id = ? OR wallet_lower = ?", profileID, row.WalletLower).

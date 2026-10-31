@@ -24,8 +24,10 @@ const (
 	nonceLength = 16
 	// signatureLength is a secp256k1 signature with the recovery id.
 	signatureLength = 65
-	// linkStatement is the human-readable SIWE statement.
-	linkStatement = "Link this wallet to your SocialTrader profile. Signing never moves funds."
+	// linkStatement names the profile the signature binds the wallet to.
+	linkStatement = "Link this wallet to SocialTrader profile %s"
+	// profileResource is the EIP-4361 resource naming the profile.
+	profileResource = "socialtrader://profile/%s"
 )
 
 // LinkDeps are the link service's repositories.
@@ -69,7 +71,7 @@ func (s *LinkService) IssueNonce(ctx context.Context, profileID, wallet string) 
 		Nonce:     nonce,
 		ProfileID: profileID,
 		Wallet:    addr,
-		Message:   s.message(addr, nonce, issued, expires),
+		Message:   s.message(profileID, addr, nonce, issued, expires),
 		ExpiresAt: expires,
 	}
 	if err := s.deps.Nonces.Create(ctx, row); err != nil {
@@ -78,12 +80,14 @@ func (s *LinkService) IssueNonce(ctx context.Context, profileID, wallet string) 
 	return row, nil
 }
 
-// message renders the EIP-4361 text.
-func (s *LinkService) message(address, nonce string, issued, expires time.Time) string {
+// message renders the EIP-4361 text, bound to the profile through the
+// statement and a Resources entry so a signature cannot serve another profile.
+func (s *LinkService) message(profileID, address, nonce string, issued, expires time.Time) string {
 	return fmt.Sprintf("%s wants you to sign in with your Ethereum account:\n%s\n\n%s\n\n"+
-		"URI: %s\nVersion: 1\nChain ID: %d\nNonce: %s\nIssued At: %s\nExpiration Time: %s",
-		s.domain, address, linkStatement, s.uri, s.chainID, nonce,
-		issued.Format(time.RFC3339), expires.Format(time.RFC3339))
+		"URI: %s\nVersion: 1\nChain ID: %d\nNonce: %s\nIssued At: %s\nExpiration Time: %s\n"+
+		"Resources:\n- %s",
+		s.domain, address, fmt.Sprintf(linkStatement, profileID), s.uri, s.chainID, nonce,
+		issued.Format(time.RFC3339), expires.Format(time.RFC3339), fmt.Sprintf(profileResource, profileID))
 }
 
 // LinkWallet verifies signature over the profile's latest message for wallet
@@ -107,6 +111,11 @@ func (s *LinkService) LinkWallet(ctx context.Context, profileID, wallet, signatu
 	if nonce == nil {
 		return nil, fmt.Errorf("%w: no live nonce for this profile and wallet; request a new one", ErrPermissionDenied)
 	}
+	if nonce.ProfileID != profileID {
+		// ConsumeLatest selects by profile, so this cannot happen; it stays as
+		// the invariant the signature check relies on.
+		return nil, fmt.Errorf("%w: the nonce was issued to another profile", ErrPermissionDenied)
+	}
 	if s.now().After(nonce.ExpiresAt) {
 		return nil, fmt.Errorf("%w: the nonce has expired; request a new one", ErrPermissionDenied)
 	}
@@ -120,6 +129,12 @@ func (s *LinkService) LinkWallet(ctx context.Context, profileID, wallet, signatu
 	link, err := s.deps.Links.Link(ctx, profileID, signer.Hex())
 	if err != nil {
 		return nil, fmt.Errorf("link wallet: %w", err)
+	}
+	if link.MovedAt != nil && link.PreviousProfileID != "" && link.PreviousProfileID != profileID &&
+		link.MovedAt.Equal(link.LinkedAt) {
+		util.Log(ctx).WithFields(map[string]any{
+			"wallet": link.Wallet, "profile_id": profileID, "previous_profile_id": link.PreviousProfileID,
+		}).Warn("links -- wallet moved between profiles")
 	}
 	return link, nil
 }

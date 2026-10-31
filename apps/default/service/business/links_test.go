@@ -204,3 +204,86 @@ func (s *LinkServiceTestSuite) TestLink_RequiresProfileAndWallet() {
 		require.ErrorIs(t, err, business.ErrUnauthenticated)
 	})
 }
+
+func (s *LinkServiceTestSuite) TestLink_MessageNamesProfile() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep)
+		key, wallet := newKey(t)
+		profile := util.IDString()
+
+		issued, err := f.svc.IssueNonce(f.ctx, profile, wallet)
+		require.NoError(t, err)
+		require.Contains(t, issued.Message, "\n\nLink this wallet to SocialTrader profile "+profile+"\n\n",
+			"the statement binds the signature to the profile")
+		require.Contains(t, issued.Message, "\nResources:\n- socialtrader://profile/"+profile,
+			"EIP-4361 Resources carry the profile too")
+		require.Equal(t, profile, issued.ProfileID)
+
+		// The exact stored message is what the signature is checked against:
+		// signing a message with another profile in it fails.
+		forged := strings.ReplaceAll(issued.Message, profile, util.IDString())
+		_, err = f.svc.LinkWallet(f.ctx, profile, wallet, signSIWE(t, key, forged))
+		require.ErrorIs(t, err, business.ErrPermissionDenied)
+
+		issued, err = f.svc.IssueNonce(f.ctx, profile, wallet)
+		require.NoError(t, err)
+		_, err = f.svc.LinkWallet(f.ctx, profile, wallet, signSIWE(t, key, issued.Message))
+		require.NoError(t, err)
+	})
+}
+
+func (s *LinkServiceTestSuite) TestLink_NonceIssuedForOtherProfileRejected() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep)
+		key, wallet := newKey(t)
+		owner, intruder := util.IDString(), util.IDString()
+
+		issued, err := f.svc.IssueNonce(f.ctx, owner, wallet)
+		require.NoError(t, err)
+		sig := signSIWE(t, key, issued.Message)
+
+		// A valid signature over the owner's message does nothing for another caller.
+		_, err = f.svc.LinkWallet(f.ctx, intruder, wallet, sig)
+		require.ErrorIs(t, err, business.ErrPermissionDenied)
+		_, err = f.svc.LinkedWallet(f.ctx, intruder)
+		require.ErrorIs(t, err, business.ErrNotFound)
+
+		// The owner's nonce is untouched by the attempt and still works once.
+		_, err = f.svc.LinkWallet(f.ctx, owner, wallet, sig)
+		require.NoError(t, err)
+	})
+}
+
+func (s *LinkServiceTestSuite) TestLink_MoveRecordsPreviousOwner() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep)
+		key, wallet := newKey(t)
+		profileA, profileB := util.IDString(), util.IDString()
+
+		issued, err := f.svc.IssueNonce(f.ctx, profileA, wallet)
+		require.NoError(t, err)
+		first, err := f.svc.LinkWallet(f.ctx, profileA, wallet, signSIWE(t, key, issued.Message))
+		require.NoError(t, err)
+		require.Empty(t, first.PreviousProfileID, "a first link has no previous owner")
+		require.Nil(t, first.MovedAt)
+
+		f.now = f.now.Add(time.Minute)
+		issued, err = f.svc.IssueNonce(f.ctx, profileB, wallet)
+		require.NoError(t, err)
+		moved, err := f.svc.LinkWallet(f.ctx, profileB, wallet, signSIWE(t, key, issued.Message))
+		require.NoError(t, err)
+		require.Equal(t, profileA, moved.PreviousProfileID, "the previous owner is kept on the new row")
+		require.NotNil(t, moved.MovedAt)
+
+		got, err := f.svc.LinkedWallet(f.ctx, profileB)
+		require.NoError(t, err)
+		require.Equal(t, profileA, got.PreviousProfileID)
+
+		// Re-linking the same wallet to the same profile is not a move.
+		issued, err = f.svc.IssueNonce(f.ctx, profileB, wallet)
+		require.NoError(t, err)
+		same, err := f.svc.LinkWallet(f.ctx, profileB, wallet, signSIWE(t, key, issued.Message))
+		require.NoError(t, err)
+		require.Equal(t, profileA, same.PreviousProfileID, "history is carried, not reset, by a same-profile relink")
+	})
+}

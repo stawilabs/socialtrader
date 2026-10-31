@@ -15,6 +15,11 @@ type WalletLink struct {
 	Wallet      string `gorm:"type:varchar(42)"`
 	WalletLower string `gorm:"type:varchar(42);uniqueIndex:idx_wallet_link_wallet"`
 	LinkedAt    time.Time
+	// PreviousProfileID and MovedAt record the profile the wallet was taken
+	// from when it moved between profiles; carried forward by a same-profile
+	// relink.
+	PreviousProfileID string `gorm:"type:varchar(50)"`
+	MovedAt           *time.Time
 }
 
 // TableName returns the database table name for WalletLink.
