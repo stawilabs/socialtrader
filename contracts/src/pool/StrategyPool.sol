@@ -45,6 +45,18 @@ contract StrategyPool is IStrategyPool, ReentrancyGuard {
     /// @notice High-water mark of NAV per share (SHARE_SCALE) above which the performance fee applies.
     uint256 public hwmNavPerShare;
 
+    struct QueuedRedeem {
+        address owner;
+        uint256 shares; // 0 once settled or cancelled
+        uint64 requestedAt;
+    }
+
+    /// @notice FIFO of redeems waiting for free quote. Settled or cancelled entries keep their slot with shares = 0.
+    QueuedRedeem[] public queue;
+    uint256 public queueHead;
+    mapping(address => uint256) public queuedShares;
+    uint256 private _queuedTotal;
+
     error NotLeader();
     error NotAdmin();
     error ZeroAddress();
@@ -59,6 +71,9 @@ contract StrategyPool is IStrategyPool, ReentrancyGuard {
     error InsufficientShares();
     error FeeTooHigh();
     error InvalidParams();
+    error NotQueueOwner();
+    error NothingQueued();
+    error TooEarly();
 
     modifier onlyLeader() {
         if (msg.sender != leader) revert NotLeader();
@@ -119,12 +134,23 @@ contract StrategyPool is IStrategyPool, ReentrancyGuard {
         return assets * totalShares / nav();
     }
 
-    function previewRedeem(uint256) public view virtual returns (uint256, uint256) {
-        return (0, 0);
+    /// @notice Quote paid out for `shareAmount` and the performance fee taken from it (fee only above the HWM).
+    function previewRedeem(uint256 shareAmount) public view returns (uint256 assets, uint256 fee) {
+        if (totalShares == 0 || shareAmount == 0) return (0, 0);
+        uint256 gross = shareAmount * nav() / totalShares;
+        uint256 nps = navPerShare();
+        if (nps > hwmNavPerShare) {
+            fee = (nps - hwmNavPerShare) * shareAmount / SHARE_SCALE * performanceFeeBps / 10_000;
+        }
+        assets = gross - fee;
     }
 
-    function queuedRedeemTotalShares() public view virtual returns (uint256) {
-        return 0;
+    function queuedRedeemTotalShares() public view returns (uint256) {
+        return _queuedTotal;
+    }
+
+    function queueLength() external view returns (uint256) {
+        return queue.length;
     }
 
     /// @dev Quote buckets plus base buckets marked down; reverts when inventory exists but the book has no mark.
@@ -183,16 +209,100 @@ contract StrategyPool is IStrategyPool, ReentrancyGuard {
         emit Deposited(receiver, msg.sender, assets, minted, navPerShare());
     }
 
-    function redeem(uint256, address) external virtual returns (uint256) {
-        revert InvalidParams();
+    /// @notice Burn shares for quote. Pays immediately from free quote, otherwise queues the request.
+    /// @return assets Quote paid now; 0 means the redeem was queued.
+    function redeem(uint256 shareAmount, address receiver) external nonReentrant returns (uint256 assets) {
+        if (shareAmount == 0) revert ZeroAmount();
+        if (receiver == address(0)) revert ZeroAddress();
+        if (shares[msg.sender] - queuedShares[msg.sender] < shareAmount) revert InsufficientShares();
+        _checkLeaderSkinAfterBurn(msg.sender, shareAmount);
+
+        uint256 fee;
+        (assets, fee) = previewRedeem(shareAmount);
+        if (_freeQuote() < assets + fee) {
+            queue.push(QueuedRedeem({owner: msg.sender, shares: shareAmount, requestedAt: uint64(block.timestamp)}));
+            queuedShares[msg.sender] += shareAmount;
+            _queuedTotal += shareAmount;
+            emit RedeemQueued(msg.sender, shareAmount, queue.length - 1);
+            return 0;
+        }
+        _payout(msg.sender, receiver, shareAmount, assets, fee);
     }
 
-    function settleQueue(uint256) external virtual returns (uint256) {
-        revert InvalidParams();
+    /// @notice Pay queued redeems in order while free quote covers them. Anyone may call.
+    function settleQueue(uint256 maxItems) external nonReentrant returns (uint256 settled) {
+        uint256 head = queueHead;
+        while (head < queue.length && settled < maxItems) {
+            QueuedRedeem storage q = queue[head];
+            if (q.shares == 0) {
+                head++;
+                continue;
+            }
+            (uint256 assets, uint256 fee) = previewRedeem(q.shares);
+            if (_freeQuote() < assets + fee) break;
+            uint256 amount = q.shares;
+            address owner = q.owner;
+            q.shares = 0;
+            queuedShares[owner] -= amount;
+            _queuedTotal -= amount;
+            _payout(owner, owner, amount, assets, fee);
+            head++;
+            settled++;
+        }
+        queueHead = head;
     }
 
-    function cancelQueued(uint256) external virtual {
-        revert InvalidParams();
+    function cancelQueued(uint256 index) external {
+        QueuedRedeem storage q = queue[index];
+        if (q.owner != msg.sender || q.shares == 0) revert NotQueueOwner();
+        uint256 amount = q.shares;
+        q.shares = 0;
+        queuedShares[msg.sender] -= amount;
+        _queuedTotal -= amount;
+        emit RedeemCancelled(msg.sender, index);
+    }
+
+    /// @notice Sell base inventory (IOC) to raise quote for queued redeems. The leader may call any time a
+    ///         redeem is queued; anyone may call once the oldest live request has waited REDEEM_GRACE.
+    function sellInventoryForRedeems(uint128 baseAmount, uint128 limitPrice, uint8 maxLevels)
+        external
+        nonReentrant
+        returns (uint128 filled)
+    {
+        if (_queuedTotal == 0) revert NothingQueued();
+        if (msg.sender != leader) {
+            uint64 oldest = _oldestLiveRequest();
+            if (oldest == 0) revert NothingQueued();
+            if (block.timestamp < uint256(oldest) + REDEEM_GRACE) revert TooEarly();
+        }
+        (filled,,) = book.placeIoc(false, limitPrice, baseAmount, maxLevels);
+        emit LeaderOrder(0, false, limitPrice, filled, true);
+    }
+
+    function _oldestLiveRequest() internal view returns (uint64) {
+        for (uint256 i = queueHead; i < queue.length; i++) {
+            if (queue[i].shares != 0) return queue[i].requestedAt;
+        }
+        return 0;
+    }
+
+    /// @dev Burn `shareAmount` from `owner`, withdraw gross quote from the vault, pay receiver and the fee.
+    function _payout(address owner, address receiver, uint256 shareAmount, uint256 assets, uint256 fee) internal {
+        uint256 nps = navPerShare();
+        totalShares -= shareAmount;
+        shares[owner] -= shareAmount;
+        vault.withdraw(quote, assets + fee);
+        IERC20(quote).safeTransfer(receiver, assets);
+        if (fee > 0) {
+            IERC20(quote).safeTransfer(leader, fee);
+            hwmNavPerShare = nps;
+            emit PerformanceFeePaid(leader, fee, nps);
+        }
+        emit Redeemed(owner, receiver, shareAmount, assets, fee, nps);
+    }
+
+    function _freeQuote() internal view returns (uint256 f) {
+        (f,,) = vault.balanceOf(address(this), quote);
     }
 
     // -------------------------------------------------------------------------
@@ -278,8 +388,19 @@ contract StrategyPool is IStrategyPool, ReentrancyGuard {
 
     /// @dev The leader must keep at least minLeaderSkinBps of all shares while anyone else holds shares.
     function _checkLeaderSkin() internal view {
-        if (minLeaderSkinBps == 0 || totalShares == 0) return;
-        if (shares[leader] == totalShares) return;
-        if (shares[leader] * 10_000 < uint256(minLeaderSkinBps) * totalShares) revert LeaderSkinTooLow();
+        _requireSkin(shares[leader], totalShares);
+    }
+
+    /// @dev Same floor, evaluated as if `owner` had already burned `amount` (checked when a redeem is requested).
+    function _checkLeaderSkinAfterBurn(address owner, uint256 amount) internal view {
+        uint256 leaderShares = shares[leader];
+        if (owner == leader) leaderShares -= amount;
+        _requireSkin(leaderShares, totalShares - amount);
+    }
+
+    function _requireSkin(uint256 leaderShares, uint256 total) internal view {
+        if (minLeaderSkinBps == 0 || total == 0) return;
+        if (leaderShares == total) return;
+        if (leaderShares * 10_000 < uint256(minLeaderSkinBps) * total) revert LeaderSkinTooLow();
     }
 }
