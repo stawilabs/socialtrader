@@ -7,7 +7,6 @@ import (
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
-	"gorm.io/gorm/clause"
 
 	"github.com/stawilabs/socialtrader/apps/default/service/models"
 )
@@ -40,15 +39,7 @@ func NewPoolRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool
 }
 
 func (r *poolRepository) Upsert(ctx context.Context, p *models.Pool) error {
-	p.Address = lowerAddr(p.Address)
-	p.Leader = lowerAddr(p.Leader)
-	p.GenID(ctx)
-	return r.Pool().DB(ctx, false).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "address"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"leader", "performance_fee_bps", "min_leader_skin_bps", "max_tvl_quote", "paused", colModifiedAt,
-		}),
-	}).Create(p).Error
+	return upsertPool(ctx, r.Pool().DB(ctx, false), p)
 }
 
 func (r *poolRepository) GetByAddress(ctx context.Context, address string) (*models.Pool, error) {
@@ -107,15 +98,7 @@ func NewPoolMembershipRepository(
 }
 
 func (r *poolMembershipRepository) Upsert(ctx context.Context, m *models.PoolMembership) error {
-	m.PoolAddress = lowerAddr(m.PoolAddress)
-	m.Wallet = lowerAddr(m.Wallet)
-	m.GenID(ctx)
-	return r.Pool().DB(ctx, false).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "pool_address"}, {Name: "wallet"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"shares", "queued_shares", "cost_basis_quote", "last_block", colModifiedAt,
-		}),
-	}).Create(m).Error
+	return upsertMembership(ctx, r.Pool().DB(ctx, false), m)
 }
 
 func (r *poolMembershipRepository) Get(ctx context.Context, poolAddress, wallet string) (*models.PoolMembership, error) {

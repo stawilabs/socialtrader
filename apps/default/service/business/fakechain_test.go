@@ -26,6 +26,9 @@ type fakeChain struct {
 	pools    map[common.Address]*poolState
 	ranges   [][2]uint64
 	callErr  error
+	// afterFilter runs once after the next FilterLogs, to script a chain
+	// that moves while a scan is in progress.
+	afterFilter func()
 }
 
 type poolState struct {
@@ -125,6 +128,13 @@ func (f *fakeChain) FilterLogs(_ context.Context, q ethereum.FilterQuery) ([]typ
 		for _, t := range q.Topics[0] {
 			topics[t] = true
 		}
+	}
+	if f.afterFilter != nil {
+		hook := f.afterFilter
+		f.afterFilter = nil
+		f.mu.Unlock()
+		hook()
+		f.mu.Lock()
 	}
 	var out []types.Log
 	for _, lg := range f.logs {

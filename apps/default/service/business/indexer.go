@@ -2,6 +2,7 @@ package business
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -27,20 +28,26 @@ const (
 	// IndexCursorName is the cursor row the indexer keeps.
 	IndexCursorName = "chain"
 
-	// maxLogSpan bounds one eth_getLogs range.
+	// maxLogSpan bounds one eth_getLogs range and one write transaction.
 	maxLogSpan = uint64(2000)
 
 	// defaultPollInterval is used when Run is given no interval.
 	defaultPollInterval = 3 * time.Second
 )
 
+// ErrChainMoved is returned when the chain reorganised while a batch was
+// being read; nothing from the batch is written and the next poll retries.
+var ErrChainMoved = errors.New("chain moved while scanning; batch discarded")
+
 // Emitter emits in-process events; frame's events.Manager satisfies it.
 type Emitter interface {
 	Emit(ctx context.Context, name string, payload any) error
 }
 
-// IndexerRepos are the repositories the indexer writes.
+// IndexerRepos are the repositories the indexer reads and the store it
+// writes through.
 type IndexerRepos struct {
+	Store       repository.IndexStore
 	Pools       repository.PoolRepository
 	Memberships repository.PoolMembershipRepository
 	Events      repository.PoolEventRepository
@@ -63,7 +70,11 @@ type IndexerConfig struct {
 }
 
 // Indexer polls the chain for PoolCreated, pool events and OrderMatched logs
-// and folds them into Postgres, rewinding on reorgs.
+// and folds them into Postgres. Each range of blocks is read first (logs,
+// then the pool views the derived rows need), checked against the headers
+// it was read from, and only then written in one transaction together with
+// the cursor; a reorg at the cursor rewinds events, snapshots, fills, pools
+// and memberships and recomputes what survives from the pre-reorg state.
 type Indexer struct {
 	src     chain.Backend
 	pools   *chain.PoolReader
@@ -105,13 +116,15 @@ func (ix *Indexer) Run(ctx context.Context, interval time.Duration) error {
 	}
 }
 
-// Poll indexes everything between the cursor and the head, rewinding first
-// when the block at the cursor has changed.
+// Poll indexes everything between the cursor and the head read at its start,
+// rewinding first when the block at the cursor has changed.
 func (ix *Indexer) Poll(ctx context.Context) error {
-	head, err := ix.src.BlockNumber(ctx)
+	headHdr, err := ix.header(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("%w: head: %w", ErrChainUnavailable, err)
+		return err
 	}
+	head, headHash := headHdr.Number.Uint64(), headHdr.Hash()
+
 	cursor, cursorHash, err := ix.repos.Cursors.Get(ctx, IndexCursorName)
 	if err != nil {
 		return fmt.Errorf("read cursor: %w", err)
@@ -130,24 +143,20 @@ func (ix *Indexer) Poll(ctx context.Context) error {
 	}
 	for start := from; start <= head; start += maxLogSpan {
 		end := min(start+maxLogSpan-1, head)
-		if err = ix.indexRange(ctx, start, end); err != nil {
+		if err = ix.indexRange(ctx, start, end, head, headHash); err != nil {
 			return err
 		}
 	}
-	hdr, err := ix.src.HeaderByNumber(ctx, new(big.Int).SetUint64(head))
-	if err != nil {
-		return fmt.Errorf("%w: header %d: %w", ErrChainUnavailable, head, err)
-	}
-	return ix.repos.Cursors.Set(ctx, IndexCursorName, head, hdr.Hash().Hex())
+	return nil
 }
 
 // checkReorg compares the stored hash at the cursor with the chain. On a
-// mismatch it deletes everything indexed from reorgDepth blocks before the
-// cursor and returns that height to rescan from; otherwise cursor+1.
+// mismatch it rewinds to reorgDepth blocks before the cursor and returns that
+// height to rescan from; otherwise cursor+1.
 func (ix *Indexer) checkReorg(ctx context.Context, cursor uint64, cursorHash string) (uint64, error) {
-	hdr, err := ix.src.HeaderByNumber(ctx, new(big.Int).SetUint64(cursor))
+	hdr, err := ix.header(ctx, new(big.Int).SetUint64(cursor))
 	if err != nil {
-		return 0, fmt.Errorf("%w: header %d: %w", ErrChainUnavailable, cursor, err)
+		return 0, err
 	}
 	if hdr.Hash().Hex() == cursorHash {
 		return cursor + 1, nil
@@ -158,64 +167,410 @@ func (ix *Indexer) checkReorg(ctx context.Context, cursor uint64, cursorHash str
 	}
 	util.Log(ctx).WithFields(map[string]any{"cursor": cursor, "rewind_to": rewindTo}).
 		Warn("indexer -- block at cursor changed; rewinding")
-	for name, del := range map[string]func(context.Context, uint64) error{
-		"pool_events": ix.repos.Events.DeleteFromBlock, "nav_snapshots": ix.repos.Navs.DeleteFromBlock,
-		"fills": ix.repos.Fills.DeleteFromBlock,
-	} {
-		if err = del(ctx, rewindTo); err != nil {
-			return 0, fmt.Errorf("rewind %s from %d: %w", name, rewindTo, err)
-		}
+	if err = ix.rewind(ctx, rewindTo); err != nil {
+		return 0, err
 	}
 	return rewindTo, nil
 }
 
-// indexRange indexes [start, end]: new pools first (so their events in the
-// same range are seen), then pool events, then fills.
-func (ix *Indexer) indexRange(ctx context.Context, start, end uint64) error {
-	known, err := ix.knownPools(ctx)
+// rewind drops every row derived from blocks at or after rewindTo and, for
+// the pools that survive, rewrites their governance fields and the touched
+// wallets' shares as they were just before rewindTo. Chain reads happen
+// first; the deletes and rewrites then commit together.
+func (ix *Indexer) rewind(ctx context.Context, rewindTo uint64) error {
+	touchedPools, err := ix.repos.Store.PoolsTouchedFrom(ctx, rewindTo)
+	if err != nil {
+		return fmt.Errorf("rewind: pools touched: %w", err)
+	}
+	touchedMembers, err := ix.repos.Store.MembershipsTouchedFrom(ctx, rewindTo)
+	if err != nil {
+		return fmt.Errorf("rewind: memberships touched: %w", err)
+	}
+	for _, m := range touchedMembers {
+		touchedPools = append(touchedPools, m.PoolAddress)
+	}
+
+	var (
+		poolRewrites   []*models.Pool
+		memberRewrites []*models.PoolMembership
+	)
+	if rewindTo > 0 {
+		at := new(big.Int).SetUint64(rewindTo - 1)
+		survivors := map[string]*models.Pool{}
+		for _, addr := range touchedPools {
+			if _, seen := survivors[addr]; seen {
+				continue
+			}
+			pool, perr := ix.repos.Pools.GetByAddress(ctx, addr)
+			if perr != nil {
+				if data.ErrorIsNoRows(perr) {
+					continue
+				}
+				return fmt.Errorf("rewind: load pool %s: %w", addr, perr)
+			}
+			if pool.CreatedBlock >= rewindTo {
+				continue // deleted below; re-indexed from PoolCreated
+			}
+			snap, serr := ix.pools.Snapshot(ctx, common.HexToAddress(addr), at)
+			if serr != nil {
+				return fmt.Errorf("%w: rewind snapshot %s: %w", ErrChainUnavailable, addr, serr)
+			}
+			applySnapshot(pool, &snap)
+			survivors[addr] = pool
+			poolRewrites = append(poolRewrites, pool)
+		}
+		for _, m := range touchedMembers {
+			if _, ok := survivors[m.PoolAddress]; !ok {
+				continue
+			}
+			shares, queued, serr := ix.pools.Shares(ctx, common.HexToAddress(m.PoolAddress),
+				common.HexToAddress(m.Wallet), at)
+			if serr != nil {
+				return fmt.Errorf("%w: rewind shares %s/%s: %w", ErrChainUnavailable, m.PoolAddress, m.Wallet, serr)
+			}
+			memberRewrites = append(memberRewrites, &models.PoolMembership{
+				PoolAddress: m.PoolAddress, Wallet: m.Wallet, CostBasisQuote: m.CostBasisQuote,
+				Shares: shares.String(), QueuedShares: queued.String(), LastBlock: rewindTo - 1,
+			})
+		}
+	}
+
+	return ix.repos.Store.Transaction(ctx, func(ctx context.Context, w repository.IndexWriter) error {
+		for name, del := range map[string]func(context.Context, uint64) error{
+			"pool_events": w.DeleteEventsFrom, "nav_snapshots": w.DeleteNavsFrom, "fills": w.DeleteFillsFrom,
+			"pools": w.DeletePoolsCreatedFrom, "pool_memberships": w.DeleteMembershipsFrom,
+		} {
+			if err := del(ctx, rewindTo); err != nil {
+				return fmt.Errorf("rewind %s from %d: %w", name, rewindTo, err)
+			}
+		}
+		for _, p := range poolRewrites {
+			if err := w.UpsertPool(ctx, p); err != nil {
+				return fmt.Errorf("rewind pool %s: %w", p.Address, err)
+			}
+		}
+		for _, m := range memberRewrites {
+			if err := w.UpsertMembership(ctx, m); err != nil {
+				return fmt.Errorf("rewind membership %s/%s: %w", m.PoolAddress, m.Wallet, err)
+			}
+		}
+		return nil
+	})
+}
+
+// batch is everything one block range produces, read from chain before any
+// of it is written.
+type batch struct {
+	start, end uint64
+	// blockHashes are the hashes the logs were read from, by block.
+	blockHashes map[uint64]common.Hash
+	pools       []*models.Pool
+	events      []eventWrite
+	fills       []*models.Fill
+}
+
+// eventWrite is one pool event with the rows derived from it.
+type eventWrite struct {
+	event       *models.PoolEvent
+	memberships []*models.PoolMembership
+	nav         *models.NavSnapshot
+	poolRefresh *models.Pool
+}
+
+// indexRange reads [start, end], verifies it against the chain and writes it
+// in one transaction with the cursor at end.
+func (ix *Indexer) indexRange(ctx context.Context, start, end, head uint64, headHash common.Hash) error {
+	b, err := ix.gather(ctx, start, end)
 	if err != nil {
 		return err
 	}
-	if ix.cfg.Factory != (common.Address{}) {
-		created, ferr := ix.filter(ctx, start, end, []common.Address{ix.cfg.Factory},
-			[]common.Hash{chain.PoolCreatedTopic()})
-		if ferr != nil {
-			return ferr
-		}
-		for _, lg := range created {
-			pool, cerr := ix.indexPoolCreated(ctx, lg)
-			if cerr != nil {
-				return cerr
+	endHdr, err := ix.verify(ctx, b, end, head, headHash)
+	if err != nil {
+		return err
+	}
+	var emitted []*models.PoolEvent
+	err = ix.repos.Store.Transaction(ctx, func(ctx context.Context, w repository.IndexWriter) error {
+		emitted = emitted[:0]
+		for _, p := range b.pools {
+			if werr := w.UpsertPool(ctx, p); werr != nil {
+				return fmt.Errorf("upsert pool %s: %w", p.Address, werr)
 			}
-			known[pool] = true
+		}
+		for _, ew := range b.events {
+			isNew, werr := w.InsertEventIfNew(ctx, ew.event)
+			if werr != nil {
+				return fmt.Errorf("insert pool event %s: %w", ew.event.EventKey, werr)
+			}
+			// Derived rows are idempotent, so they are refreshed even when
+			// the event itself was already there; only the emit is skipped.
+			for _, m := range ew.memberships {
+				if werr = w.UpsertMembership(ctx, m); werr != nil {
+					return fmt.Errorf("upsert membership: %w", werr)
+				}
+			}
+			if ew.nav != nil {
+				if _, werr = w.InsertNavIfNew(ctx, ew.nav); werr != nil {
+					return fmt.Errorf("insert nav snapshot %s@%d: %w", ew.nav.PoolAddress, ew.nav.Block, werr)
+				}
+			}
+			if ew.poolRefresh != nil {
+				if werr = w.UpsertPool(ctx, ew.poolRefresh); werr != nil {
+					return fmt.Errorf("refresh pool %s: %w", ew.poolRefresh.Address, werr)
+				}
+			}
+			if isNew {
+				emitted = append(emitted, ew.event)
+			}
+		}
+		for _, f := range b.fills {
+			if _, werr := w.InsertFillIfNew(ctx, f); werr != nil {
+				return fmt.Errorf("insert fill %s: %w", f.EventKey, werr)
+			}
+		}
+		return w.SetCursor(ctx, IndexCursorName, end, endHdr.Hash().Hex())
+	})
+	if err != nil {
+		return err
+	}
+	for _, e := range emitted {
+		ix.emit(ctx, e)
+	}
+	return nil
+}
+
+// verify checks that the blocks the batch was read from are still the chain's
+// (their headers hash as the logs said) and that the head read at the start
+// of the poll has not been replaced.
+func (ix *Indexer) verify(ctx context.Context, b *batch, end, head uint64, headHash common.Hash) (*types.Header, error) {
+	for block, hash := range b.blockHashes {
+		hdr, err := ix.header(ctx, new(big.Int).SetUint64(block))
+		if err != nil {
+			return nil, err
+		}
+		if hdr.Hash() != hash {
+			return nil, fmt.Errorf("%w: block %d", ErrChainMoved, block)
+		}
+	}
+	headAgain, err := ix.header(ctx, new(big.Int).SetUint64(head))
+	if err != nil {
+		return nil, err
+	}
+	if headAgain.Hash() != headHash {
+		return nil, fmt.Errorf("%w: head %d", ErrChainMoved, head)
+	}
+	if end == head {
+		return headAgain, nil
+	}
+	return ix.header(ctx, new(big.Int).SetUint64(end))
+}
+
+// gather reads the range: new pools first (so their events in the same
+// range are seen), then pool events with the views their derived rows need,
+// then fills.
+func (ix *Indexer) gather(ctx context.Context, start, end uint64) (*batch, error) {
+	b := &batch{start: start, end: end, blockHashes: map[uint64]common.Hash{}}
+	known, err := ix.knownPools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	created := map[common.Address]*models.Pool{}
+	if ix.cfg.Factory != (common.Address{}) {
+		logs, ferr := ix.filter(ctx, start, end, []common.Address{ix.cfg.Factory}, []common.Hash{chain.PoolCreatedTopic()})
+		if ferr != nil {
+			return nil, ferr
+		}
+		for _, lg := range logs {
+			b.blockHashes[lg.BlockNumber] = lg.BlockHash
+			pool, ew, cerr := ix.gatherPoolCreated(ctx, lg)
+			if cerr != nil {
+				return nil, cerr
+			}
+			b.pools = append(b.pools, pool)
+			b.events = append(b.events, ew)
+			created[common.HexToAddress(pool.Address)] = pool
+			known[common.HexToAddress(pool.Address)] = true
 		}
 	}
 	if len(known) > 0 {
-		addrs := sortedAddrs(known)
-		logs, ferr := ix.filter(ctx, start, end, addrs, chain.PoolEventTopics())
+		logs, ferr := ix.filter(ctx, start, end, sortedAddrs(known), chain.PoolEventTopics())
 		if ferr != nil {
-			return ferr
+			return nil, ferr
 		}
-		if err = ix.indexPoolEvents(ctx, logs); err != nil {
-			return err
+		for _, lg := range logs {
+			ew, ok, gerr := ix.gatherPoolEvent(ctx, lg, created)
+			if gerr != nil {
+				return nil, gerr
+			}
+			if !ok {
+				continue
+			}
+			b.blockHashes[lg.BlockNumber] = lg.BlockHash
+			b.events = append(b.events, ew)
 		}
 	}
 	if len(ix.cfg.Books) > 0 {
 		books := make([]common.Address, 0, len(ix.cfg.Books))
-		for _, b := range ix.cfg.Books {
-			books = append(books, b)
+		for _, bk := range ix.cfg.Books {
+			books = append(books, bk)
 		}
 		logs, ferr := ix.filter(ctx, start, end, books, []common.Hash{chain.OrderMatchedTopic()})
 		if ferr != nil {
-			return ferr
+			return nil, ferr
 		}
 		for _, lg := range logs {
-			if err = ix.indexFill(ctx, lg); err != nil {
-				return err
+			fill, derr := chain.DecodeOrderMatched(ix.cfg.ChainID, lg)
+			if derr != nil {
+				util.Log(ctx).WithError(derr).WithField("block", lg.BlockNumber).Debug("indexer -- skipping fill log")
+				continue
 			}
+			b.blockHashes[lg.BlockNumber] = lg.BlockHash
+			b.fills = append(b.fills, &models.Fill{
+				EventKey: fill.EventKey, MarketID: fill.MarketID, FillID: fill.FillID,
+				Maker: fill.Maker, Taker: fill.Taker, TakerIsBuy: fill.TakerIsBuy,
+				Price: fill.Price, BaseAmount: fill.BaseAmount, QuoteAmount: fill.QuoteAmount,
+				TakerFee: fill.TakerFee, MakerFee: fill.MakerFee,
+				Block: fill.Block, BlockHash: fill.BlockHash, TxHash: fill.TxHash,
+			})
 		}
 	}
-	return nil
+	return b, nil
+}
+
+// gatherPoolCreated decodes a PoolCreated log and snapshots the new pool.
+func (ix *Indexer) gatherPoolCreated(ctx context.Context, lg types.Log) (*models.Pool, eventWrite, error) {
+	created, err := chain.DecodePoolCreated(lg)
+	if err != nil {
+		return nil, eventWrite{}, fmt.Errorf("pool created at %d: %w", lg.BlockNumber, err)
+	}
+	snap, err := ix.pools.Snapshot(ctx, created.Pool, new(big.Int).SetUint64(created.Block))
+	if err != nil {
+		return nil, eventWrite{}, fmt.Errorf("%w: snapshot %s: %w", ErrChainUnavailable, created.Pool.Hex(), err)
+	}
+	pool := &models.Pool{
+		Address:      created.Pool.Hex(),
+		MarketID:     created.MarketID.Hex(),
+		Leader:       created.Leader.Hex(),
+		RoomRef:      created.RoomRef,
+		CreatedBlock: created.Block,
+	}
+	applySnapshot(pool, &snap)
+	ew := eventWrite{
+		event: &models.PoolEvent{
+			EventKey:    chain.EventKey(ix.cfg.ChainID, lg),
+			PoolAddress: created.Pool.Hex(),
+			Kind:        models.PoolEventCreated,
+			Block:       created.Block,
+			BlockHash:   created.BlockHash,
+			TxHash:      created.TxHash,
+			LogIndex:    created.LogIndex,
+			Payload: data.JSONMap{"marketId": created.MarketID.Hex(), "leader": created.Leader.Hex(),
+				"roomRef": created.RoomRef},
+			At: time.Now().UTC(),
+		},
+		nav: navSnapshot(created.Pool, created.Block, created.BlockHash, &snap),
+	}
+	return pool, ew, nil
+}
+
+// gatherPoolEvent decodes a pool log and reads the views its derived rows
+// need: the touched wallets' shares and the pool's NAV at that block.
+func (ix *Indexer) gatherPoolEvent(
+	ctx context.Context, lg types.Log, created map[common.Address]*models.Pool,
+) (eventWrite, bool, error) {
+	decoded, err := chain.DecodePoolEvent(ix.cfg.ChainID, lg)
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("block", lg.BlockNumber).Debug("indexer -- skipping log")
+		return eventWrite{}, false, nil
+	}
+	block := new(big.Int).SetUint64(decoded.Block)
+	ew := eventWrite{event: &models.PoolEvent{
+		EventKey:    decoded.EventKey,
+		PoolAddress: decoded.Pool.Hex(),
+		Kind:        decoded.Kind,
+		Block:       decoded.Block,
+		BlockHash:   decoded.BlockHash,
+		TxHash:      decoded.TxHash,
+		LogIndex:    decoded.LogIndex,
+		Payload:     data.JSONMap(decoded.Payload),
+		At:          time.Now().UTC(),
+	}}
+	for _, wallet := range decoded.Wallets {
+		m, merr := ix.membershipAt(ctx, decoded.Pool, common.HexToAddress(wallet), block)
+		if merr != nil {
+			return eventWrite{}, false, merr
+		}
+		ew.memberships = append(ew.memberships, m)
+	}
+	snap, err := ix.pools.Snapshot(ctx, decoded.Pool, block)
+	if err != nil {
+		return eventWrite{}, false, fmt.Errorf("%w: snapshot %s@%d: %w", ErrChainUnavailable, decoded.Pool.Hex(), decoded.Block, err)
+	}
+	ew.nav = navSnapshot(decoded.Pool, decoded.Block, decoded.BlockHash, &snap)
+	switch decoded.Kind {
+	case models.PoolEventPaused, models.PoolEventLeaderReplaced, models.PoolEventMaxTvlSet, models.PoolEventFeeSet:
+		pool, ok := created[decoded.Pool]
+		if !ok {
+			pool, err = ix.repos.Pools.GetByAddress(ctx, decoded.Pool.Hex())
+			if err != nil {
+				return eventWrite{}, false, fmt.Errorf("load pool %s: %w", decoded.Pool.Hex(), err)
+			}
+		}
+		refreshed := *pool
+		applySnapshot(&refreshed, &snap)
+		ew.poolRefresh = &refreshed
+	}
+	return ew, true, nil
+}
+
+// membershipAt reads a wallet's shares at block, keeping its cost basis.
+func (ix *Indexer) membershipAt(
+	ctx context.Context, pool, wallet common.Address, block *big.Int,
+) (*models.PoolMembership, error) {
+	shares, queued, err := ix.pools.Shares(ctx, pool, wallet, block)
+	if err != nil {
+		return nil, fmt.Errorf("%w: shares %s/%s: %w", ErrChainUnavailable, pool.Hex(), wallet.Hex(), err)
+	}
+	m := &models.PoolMembership{PoolAddress: pool.Hex(), Wallet: wallet.Hex(), CostBasisQuote: "0",
+		Shares: shares.String(), QueuedShares: queued.String(), LastBlock: block.Uint64()}
+	existing, err := ix.repos.Memberships.Get(ctx, pool.Hex(), wallet.Hex())
+	if err != nil && !data.ErrorIsNoRows(err) {
+		return nil, fmt.Errorf("load membership: %w", err)
+	}
+	if existing != nil {
+		m.CostBasisQuote = existing.CostBasisQuote
+	}
+	return m, nil
+}
+
+func applySnapshot(pool *models.Pool, snap *chain.PoolSnapshot) {
+	pool.Leader = snap.Leader.Hex()
+	pool.Paused = snap.Paused
+	pool.PerformanceFeeBps = snap.PerformanceFeeBps
+	pool.MinLeaderSkinBps = snap.MinLeaderSkinBps
+	pool.MaxTvlQuote = snap.MaxTvlQuote.String()
+}
+
+func navSnapshot(pool common.Address, block uint64, blockHash string, snap *chain.PoolSnapshot) *models.NavSnapshot {
+	return &models.NavSnapshot{
+		PoolAddress: pool.Hex(),
+		Block:       block,
+		BlockHash:   blockHash,
+		NavPerShare: snap.NavPerShare.String(),
+		Nav:         snap.Nav.String(),
+		TotalShares: snap.TotalShares.String(),
+		At:          time.Now().UTC(),
+	}
+}
+
+func (ix *Indexer) header(ctx context.Context, number *big.Int) (*types.Header, error) {
+	hdr, err := ix.src.HeaderByNumber(ctx, number)
+	if err != nil {
+		return nil, fmt.Errorf("%w: header: %w", ErrChainUnavailable, err)
+	}
+	if hdr == nil || hdr.Number == nil {
+		return nil, fmt.Errorf("%w: header: empty", ErrChainUnavailable)
+	}
+	return hdr, nil
 }
 
 func (ix *Indexer) filter(
@@ -260,190 +615,14 @@ func sortedAddrs(set map[common.Address]bool) []common.Address {
 	return out
 }
 
-// indexPoolCreated records a new pool from its PoolCreated log and snapshots it.
-func (ix *Indexer) indexPoolCreated(ctx context.Context, lg types.Log) (common.Address, error) {
-	created, err := chain.DecodePoolCreated(lg)
-	if err != nil {
-		return common.Address{}, fmt.Errorf("pool created at %d: %w", lg.BlockNumber, err)
-	}
-	snap, err := ix.pools.Snapshot(ctx, created.Pool, new(big.Int).SetUint64(created.Block))
-	if err != nil {
-		return common.Address{}, fmt.Errorf("%w: snapshot %s: %w", ErrChainUnavailable, created.Pool.Hex(), err)
-	}
-	pool := &models.Pool{
-		Address:           created.Pool.Hex(),
-		MarketID:          created.MarketID.Hex(),
-		Leader:            created.Leader.Hex(),
-		RoomRef:           created.RoomRef,
-		PerformanceFeeBps: snap.PerformanceFeeBps,
-		MinLeaderSkinBps:  snap.MinLeaderSkinBps,
-		MaxTvlQuote:       snap.MaxTvlQuote.String(),
-		Paused:            snap.Paused,
-		CreatedBlock:      created.Block,
-	}
-	if err = ix.repos.Pools.Upsert(ctx, pool); err != nil {
-		return common.Address{}, fmt.Errorf("upsert pool %s: %w", created.Pool.Hex(), err)
-	}
-	event := &models.PoolEvent{
-		EventKey:    chain.EventKey(ix.cfg.ChainID, lg),
-		PoolAddress: created.Pool.Hex(),
-		Kind:        models.PoolEventCreated,
-		Block:       created.Block,
-		BlockHash:   created.BlockHash,
-		TxHash:      created.TxHash,
-		LogIndex:    created.LogIndex,
-		Payload: data.JSONMap{"marketId": created.MarketID.Hex(), "leader": created.Leader.Hex(),
-			"roomRef": created.RoomRef},
-		At: time.Now().UTC(),
-	}
-	isNew, err := ix.repos.Events.InsertIfNew(ctx, event)
-	if err != nil {
-		return common.Address{}, fmt.Errorf("insert pool created: %w", err)
-	}
-	if err = ix.writeSnapshot(ctx, created.Pool, created.Block, created.BlockHash, &snap); err != nil {
-		return common.Address{}, err
-	}
-	if isNew {
-		ix.emit(ctx, created.Pool, models.PoolEventCreated, event.EventKey, created.Block)
-	}
-	return created.Pool, nil
-}
-
-// indexPoolEvents folds decoded pool logs: the event row, the touched
-// wallets' shares and one NAV snapshot per (pool, block).
-func (ix *Indexer) indexPoolEvents(ctx context.Context, logs []types.Log) error {
-	for _, lg := range logs {
-		decoded, err := chain.DecodePoolEvent(ix.cfg.ChainID, lg)
-		if err != nil {
-			util.Log(ctx).WithError(err).WithField("block", lg.BlockNumber).Debug("indexer -- skipping log")
-			continue
-		}
-		event := &models.PoolEvent{
-			EventKey:    decoded.EventKey,
-			PoolAddress: decoded.Pool.Hex(),
-			Kind:        decoded.Kind,
-			Block:       decoded.Block,
-			BlockHash:   decoded.BlockHash,
-			TxHash:      decoded.TxHash,
-			LogIndex:    decoded.LogIndex,
-			Payload:     data.JSONMap(decoded.Payload),
-			At:          time.Now().UTC(),
-		}
-		isNew, err := ix.repos.Events.InsertIfNew(ctx, event)
-		if err != nil {
-			return fmt.Errorf("insert pool event %s: %w", decoded.EventKey, err)
-		}
-		if !isNew {
-			continue
-		}
-		block := new(big.Int).SetUint64(decoded.Block)
-		for _, wallet := range decoded.Wallets {
-			if err = ix.refreshMembership(ctx, decoded.Pool, common.HexToAddress(wallet), block); err != nil {
-				return err
-			}
-		}
-		snap, err := ix.pools.Snapshot(ctx, decoded.Pool, block)
-		if err != nil {
-			return fmt.Errorf("%w: snapshot %s@%d: %w", ErrChainUnavailable, decoded.Pool.Hex(), decoded.Block, err)
-		}
-		if err = ix.writeSnapshot(ctx, decoded.Pool, decoded.Block, decoded.BlockHash, &snap); err != nil {
-			return err
-		}
-		if err = ix.refreshPool(ctx, decoded, &snap); err != nil {
-			return err
-		}
-		ix.emit(ctx, decoded.Pool, decoded.Kind, decoded.EventKey, decoded.Block)
-	}
-	return nil
-}
-
-// refreshPool updates the pool's governance fields after an event that changes them.
-func (ix *Indexer) refreshPool(ctx context.Context, decoded chain.PoolEventDecoded, snap *chain.PoolSnapshot) error {
-	switch decoded.Kind {
-	case models.PoolEventPaused, models.PoolEventLeaderReplaced, models.PoolEventMaxTvlSet, models.PoolEventFeeSet:
-	default:
-		return nil
-	}
-	pool, err := ix.repos.Pools.GetByAddress(ctx, decoded.Pool.Hex())
-	if err != nil {
-		return fmt.Errorf("load pool %s: %w", decoded.Pool.Hex(), err)
-	}
-	pool.Leader = snap.Leader.Hex()
-	pool.Paused = snap.Paused
-	pool.PerformanceFeeBps = snap.PerformanceFeeBps
-	pool.MinLeaderSkinBps = snap.MinLeaderSkinBps
-	pool.MaxTvlQuote = snap.MaxTvlQuote.String()
-	if err = ix.repos.Pools.Upsert(ctx, pool); err != nil {
-		return fmt.Errorf("refresh pool %s: %w", decoded.Pool.Hex(), err)
-	}
-	return nil
-}
-
-func (ix *Indexer) refreshMembership(ctx context.Context, pool, wallet common.Address, block *big.Int) error {
-	shares, queued, err := ix.pools.Shares(ctx, pool, wallet, block)
-	if err != nil {
-		return fmt.Errorf("%w: shares %s/%s: %w", ErrChainUnavailable, pool.Hex(), wallet.Hex(), err)
-	}
-	existing, err := ix.repos.Memberships.Get(ctx, pool.Hex(), wallet.Hex())
-	if err != nil && !data.ErrorIsNoRows(err) {
-		return fmt.Errorf("load membership: %w", err)
-	}
-	m := &models.PoolMembership{PoolAddress: pool.Hex(), Wallet: wallet.Hex(), CostBasisQuote: "0"}
-	if existing != nil {
-		m.CostBasisQuote = existing.CostBasisQuote
-	}
-	m.Shares, m.QueuedShares, m.LastBlock = shares.String(), queued.String(), block.Uint64()
-	if err = ix.repos.Memberships.Upsert(ctx, m); err != nil {
-		return fmt.Errorf("upsert membership: %w", err)
-	}
-	return nil
-}
-
-func (ix *Indexer) writeSnapshot(
-	ctx context.Context, pool common.Address, block uint64, blockHash string, snap *chain.PoolSnapshot,
-) error {
-	_, err := ix.repos.Navs.InsertIfNew(ctx, &models.NavSnapshot{
-		PoolAddress: pool.Hex(),
-		Block:       block,
-		BlockHash:   blockHash,
-		NavPerShare: snap.NavPerShare.String(),
-		Nav:         snap.Nav.String(),
-		TotalShares: snap.TotalShares.String(),
-		At:          time.Now().UTC(),
-	})
-	if err != nil {
-		return fmt.Errorf("insert nav snapshot %s@%d: %w", pool.Hex(), block, err)
-	}
-	return nil
-}
-
-func (ix *Indexer) indexFill(ctx context.Context, lg types.Log) error {
-	fill, err := chain.DecodeOrderMatched(ix.cfg.ChainID, lg)
-	if err != nil {
-		util.Log(ctx).WithError(err).WithField("block", lg.BlockNumber).Debug("indexer -- skipping fill log")
-		return nil
-	}
-	_, err = ix.repos.Fills.InsertIfNew(ctx, &models.Fill{
-		EventKey: fill.EventKey, MarketID: fill.MarketID, FillID: fill.FillID,
-		Maker: fill.Maker, Taker: fill.Taker, TakerIsBuy: fill.TakerIsBuy,
-		Price: fill.Price, BaseAmount: fill.BaseAmount, QuoteAmount: fill.QuoteAmount,
-		TakerFee: fill.TakerFee, MakerFee: fill.MakerFee,
-		Block: fill.Block, BlockHash: fill.BlockHash, TxHash: fill.TxHash,
-	})
-	if err != nil {
-		return fmt.Errorf("insert fill %s: %w", fill.EventKey, err)
-	}
-	return nil
-}
-
-func (ix *Indexer) emit(ctx context.Context, pool common.Address, kind, eventKey string, block uint64) {
+func (ix *Indexer) emit(ctx context.Context, e *models.PoolEvent) {
 	if ix.emitter == nil {
 		return
 	}
 	err := ix.emitter.Emit(ctx, PoolIndexedEventName, &socialtraderv1.PoolIndexed{
-		Pool: pool.Hex(), Kind: kind, EventKey: eventKey, Block: block,
+		Pool: common.HexToAddress(e.PoolAddress).Hex(), Kind: e.Kind, EventKey: e.EventKey, Block: e.Block,
 	})
 	if err != nil {
-		util.Log(ctx).WithError(err).WithField("event_key", eventKey).Warn("indexer -- could not emit pool event")
+		util.Log(ctx).WithError(err).WithField("event_key", e.EventKey).Warn("indexer -- could not emit pool event")
 	}
 }

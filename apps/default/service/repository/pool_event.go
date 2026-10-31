@@ -6,7 +6,6 @@ import (
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
-	"gorm.io/gorm/clause"
 
 	"github.com/stawilabs/socialtrader/apps/default/service/models"
 )
@@ -35,18 +34,11 @@ func NewPoolEventRepository(ctx context.Context, dbPool pool.Pool, workMan worke
 }
 
 func (r *poolEventRepository) InsertIfNew(ctx context.Context, e *models.PoolEvent) (bool, error) {
-	e.PoolAddress = lowerAddr(e.PoolAddress)
-	e.GenID(ctx)
-	res := r.Pool().DB(ctx, false).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "event_key"}},
-		DoNothing: true,
-	}).Create(e)
-	return res.RowsAffected == 1, res.Error
+	return insertEventIfNew(ctx, r.Pool().DB(ctx, false), e)
 }
 
 func (r *poolEventRepository) DeleteFromBlock(ctx context.Context, block uint64) error {
-	// Hard delete: the rows are re-indexed under the same event keys.
-	return r.Pool().DB(ctx, false).Unscoped().Where("block >= ?", block).Delete(&models.PoolEvent{}).Error
+	return deleteFromBlock(r.Pool().DB(ctx, false), block, &models.PoolEvent{})
 }
 
 func (r *poolEventRepository) ListByPool(ctx context.Context, poolAddress string, limit int) ([]*models.PoolEvent, error) {
@@ -87,17 +79,11 @@ func (r *navSnapshotRepository) Create(ctx context.Context, s *models.NavSnapsho
 }
 
 func (r *navSnapshotRepository) InsertIfNew(ctx context.Context, s *models.NavSnapshot) (bool, error) {
-	s.PoolAddress = lowerAddr(s.PoolAddress)
-	s.GenID(ctx)
-	res := r.Pool().DB(ctx, false).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "pool_address"}, {Name: "block"}},
-		DoNothing: true,
-	}).Create(s)
-	return res.RowsAffected == 1, res.Error
+	return insertNavIfNew(ctx, r.Pool().DB(ctx, false), s)
 }
 
 func (r *navSnapshotRepository) DeleteFromBlock(ctx context.Context, block uint64) error {
-	return r.Pool().DB(ctx, false).Unscoped().Where("block >= ?", block).Delete(&models.NavSnapshot{}).Error
+	return deleteFromBlock(r.Pool().DB(ctx, false), block, &models.NavSnapshot{})
 }
 
 func (r *navSnapshotRepository) Series(
@@ -143,17 +129,11 @@ func NewFillRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool
 }
 
 func (r *fillRepository) InsertIfNew(ctx context.Context, f *models.Fill) (bool, error) {
-	f.Maker, f.Taker, f.MarketID = lowerAddr(f.Maker), lowerAddr(f.Taker), lowerAddr(f.MarketID)
-	f.GenID(ctx)
-	res := r.Pool().DB(ctx, false).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "event_key"}},
-		DoNothing: true,
-	}).Create(f)
-	return res.RowsAffected == 1, res.Error
+	return insertFillIfNew(ctx, r.Pool().DB(ctx, false), f)
 }
 
 func (r *fillRepository) DeleteFromBlock(ctx context.Context, block uint64) error {
-	return r.Pool().DB(ctx, false).Unscoped().Where("block >= ?", block).Delete(&models.Fill{}).Error
+	return deleteFromBlock(r.Pool().DB(ctx, false), block, &models.Fill{})
 }
 
 func (r *fillRepository) ListByMarket(ctx context.Context, marketID string, limit int) ([]*models.Fill, error) {
@@ -205,10 +185,5 @@ func (r *indexCursorRepository) Get(ctx context.Context, name string) (uint64, s
 }
 
 func (r *indexCursorRepository) Set(ctx context.Context, name string, block uint64, hash string) error {
-	row := &models.IndexCursor{Name: name, Block: block, BlockHash: hash}
-	row.GenID(ctx)
-	return r.Pool().DB(ctx, false).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "name"}},
-		DoUpdates: clause.AssignmentColumns([]string{colBlock, "block_hash", colModifiedAt}),
-	}).Create(row).Error
+	return setCursor(ctx, r.Pool().DB(ctx, false), name, block, hash)
 }
