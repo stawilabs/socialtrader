@@ -1,0 +1,176 @@
+{{ define "main" }}
+<section class="hero">
+  <div class="hero-badge">{{ .Site.Params.tagline }}</div>
+  <h1>
+    Trade with <span class="grad">verified</span> on-chain<br />
+    performance — not screenshots.
+  </h1>
+  <p class="hero-sub">
+    Social discovery meets a full on-chain order book on {{ .Site.Params.network }}.
+    Limit &amp; IOC, non-custodial vaults, multi-market factory, and an API designed for humans and AI agents.
+  </p>
+  <div class="hero-actions">
+    <a class="btn primary lg" id="ctaTrade" href="{{ .Site.Params.appURL }}">Start trading</a>
+    <a class="btn ghost lg" href="{{ "/product/" | relURL }}">Explore product</a>
+    <a class="btn ghost lg" href="{{ "/security/" | relURL }}">Security model</a>
+  </div>
+  <div class="hero-stats">
+    <div><strong id="statChain">—</strong><span>Live chain ID</span></div>
+    <div><strong id="statMarkets">—</strong><span>Markets listed</span></div>
+    <div><strong>{{ .Site.Params.takerFee }}</strong><span>Default taker fee</span></div>
+    <div><strong>Non-custodial</strong><span>You sign every tx</span></div>
+  </div>
+</section>
+
+<section class="strip" id="product">
+  <div class="strip-inner">
+    <div class="pill">On-chain CLOB</div>
+    <div class="pill">Verified track records</div>
+    <div class="pill">Non-custodial vault</div>
+    <div class="pill">Multi-market factory</div>
+    <div class="pill">AI agent API</div>
+    <div class="pill">Copy trading (roadmap)</div>
+  </div>
+</section>
+
+<section class="grid-3" id="how">
+  <article class="card">
+    <div class="icon">01</div>
+    <h3>Connect wallet</h3>
+    <p>Non-custodial by design. MetaMask or EIP-1193 wallets. The API prepares calldata — your wallet signs every action.</p>
+  </article>
+  <article class="card">
+    <div class="icon">02</div>
+    <h3>Deposit to vault</h3>
+    <p>Assets sit in AssetVault buckets: free, reserved, claimable. Foundry invariants guard solvency continuously.</p>
+  </article>
+  <article class="card">
+    <div class="icon">03</div>
+    <h3>Limit &amp; IOC</h3>
+    <p>Price-time priority order book on-chain. Cross for fills or rest as maker. Protocol earns transparent taker fees.</p>
+  </article>
+</section>
+
+<section class="feature-row reverse">
+  <div class="feature-copy">
+    <h2>Why SocialTrader wins trust.</h2>
+    <ul class="checks">
+      <li><strong>Settlement is the proof</strong> — fills live on Sonic, not broker screenshots</li>
+      <li><strong>One Flutter app</strong> — web, mobile, and desktop from a single codebase</li>
+      <li><strong>Multi-market ready</strong> — MarketFactory lists pairs without forking the stack</li>
+      <li><strong>Platform-native</strong> — ports for auth, profile, chat, notifications, payments</li>
+      <li><strong>AI-operable</strong> — <code>/v1/agent</code> discovery, tools schema, prepare-tx playbooks</li>
+    </ul>
+    <div class="hero-actions" style="justify-content:flex-start">
+      <a class="btn primary" href="{{ "/product/" | relURL }}">Product deep dive</a>
+      <a class="btn ghost" href="{{ "/docs/" | relURL }}">Full documentation</a>
+    </div>
+  </div>
+  <div class="feature-visual glass">
+    <pre id="liveBook" class="code-block">Loading live markets…</pre>
+  </div>
+</section>
+
+<section class="feature-row" id="security-home">
+  <div class="feature-visual glass dark">
+    <div class="sec-grid">
+      <div><span>✓</span> Non-custodial signing</div>
+      <div><span>✓</span> TVL caps &amp; pause</div>
+      <div><span>✓</span> Vault solvency invariants</div>
+      <div><span>✓</span> Self-trade prevention</div>
+      <div><span>✓</span> Open-order hard caps</div>
+      <div><span>✓</span> On-chain fee hard-caps</div>
+      <div><span>✓</span> Market isolation per book</div>
+      <div><span>✓</span> Progressive mainnet gates</div>
+    </div>
+  </div>
+  <div class="feature-copy">
+    <h2>Security is the product.</h2>
+    <p class="muted">
+      We publish the threat model, role matrix, and operational pause paths.
+      Revenue never depends on taking custody of user keys.
+    </p>
+    <a class="btn primary" href="{{ "/security/" | relURL }}">Read the security model</a>
+  </div>
+</section>
+
+<section class="agents" id="agents">
+  <div class="agents-inner">
+    <h2>Built for humans <em>and</em> AI agents</h2>
+    <p class="muted">One discovery document. Explicit schemas. No ambiguous money paths. Agents prepare — users sign.</p>
+    <div class="code-row">
+      <pre class="code-block">curl -s $API/v1/agent | jq .quickstart
+
+curl -s -X POST $API/v1/agent/orders/prepare \
+  -H 'content-type: application/json' \
+  -d '{
+    "market": "S_USDC",
+    "side": "buy",
+    "type": "limit",
+    "price": "2000000",
+    "base_amount": "1000000000000000000"
+  }'</pre>
+    </div>
+    <a class="btn ghost" href="{{ "/docs/agent-api/" | relURL }}">Agent API docs</a>
+  </div>
+</section>
+
+<section class="markets" id="markets">
+  <h2>Live markets</h2>
+  <p class="muted">Catalog served from the API — multi-market via MarketFactory. Refresh after deploy.</p>
+  <div class="market-table" id="marketTable">
+    <div class="m-head"><span>Symbol</span><span>ID</span><span>Fee</span><span>Status</span></div>
+  </div>
+</section>
+
+<section class="blog-teaser">
+  <div class="section-head">
+    <h2>From the blog</h2>
+    <a href="{{ "/blog/" | relURL }}">View all →</a>
+  </div>
+  <div class="card-grid">
+    {{ range first 3 (where .Site.RegularPages "Section" "blog") }}
+    <a class="card card-link" href="{{ .RelPermalink }}">
+      <div class="card-meta">{{ .Date.Format "Jan 2, 2006" }}{{ with .Params.author }} · {{ . }}{{ end }}</div>
+      <h3>{{ .Title }}</h3>
+      <p>{{ .Summary | plainify | truncate 140 }}</p>
+    </a>
+    {{ else }}
+    <p class="muted">Blog posts coming soon.</p>
+    {{ end }}
+  </div>
+</section>
+
+<section class="careers-teaser">
+  <div class="glass dark careers-banner">
+    <div>
+      <h2>Build the exchange of record for social trading</h2>
+      <p class="muted">Engineering, security, and growth roles. Remote-friendly. Equity + competitive pay.</p>
+    </div>
+    <a class="btn primary" href="{{ "/careers/" | relURL }}">View open roles</a>
+  </div>
+</section>
+
+<section class="docs" id="docs">
+  <h2>Documentation</h2>
+  <p class="muted">Everything you need to operate, integrate, and extend SocialTrader.</p>
+  <div class="doc-grid">
+    {{ range first 9 (where .Site.RegularPages "Section" "docs") }}
+    <a class="doc" href="{{ .RelPermalink }}">
+      <strong>{{ .Title }}</strong>
+      <span>{{ with .Description }}{{ . }}{{ else }}{{ .Summary | plainify | truncate 80 }}{{ end }}</span>
+    </a>
+    {{ end }}
+  </div>
+  <p style="margin-top:1.25rem"><a class="btn ghost" href="{{ "/docs/" | relURL }}">Browse all docs</a></p>
+</section>
+
+<section class="cta-final">
+  <h2>Ready when you are.</h2>
+  <p class="muted">Staging today. Sonic testnet with a funded key. Mainnet after audit and TVL gates.</p>
+  <div class="hero-actions">
+    <a class="btn primary lg" id="ctaFinal" href="{{ .Site.Params.appURL }}">Launch SocialTrader</a>
+    <a class="btn ghost lg" href="{{ "/docs/ship-ready/" | relURL }}">Ship readiness</a>
+  </div>
+</section>
+{{ end }}

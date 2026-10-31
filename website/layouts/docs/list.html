@@ -1,0 +1,49 @@
+{{ define "main" }}
+<article class="doc-page wide">
+  <div class="doc-page-inner">
+    <p class="doc-back"><a href="{{ "/" | relURL }}">← Home</a></p>
+    <h1>{{ .Title }}</h1>
+    <p class="muted">Complete operator, integrator, and protocol documentation for SocialTrader.</p>
+
+    <div class="docs-categories">
+      <div class="card">
+        <h3>Start here</h3>
+        <ul class="doc-links">
+          <li><a href="{{ "/docs/onboarding/" | relURL }}">Onboarding</a></li>
+          <li><a href="{{ "/docs/ship-ready/" | relURL }}">Ship readiness</a></li>
+          <li><a href="{{ "/docs/deploy/" | relURL }}">Deploy checklist</a></li>
+          <li><a href="{{ "/product/" | relURL }}">Product overview</a></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Protocol &amp; markets</h3>
+        <ul class="doc-links">
+          <li><a href="{{ "/docs/architecture/" | relURL }}">Architecture</a></li>
+          <li><a href="{{ "/docs/multi-market/" | relURL }}">Multi-market</a></li>
+          <li><a href="{{ "/docs/revenue/" | relURL }}">Revenue</a></li>
+          <li><a href="{{ "/security/" | relURL }}">Security</a></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Integrate</h3>
+        <ul class="doc-links">
+          <li><a href="{{ "/docs/agent-api/" | relURL }}">Agent API</a></li>
+          <li><a href="{{ "/docs/api/" | relURL }}">HTTP API</a></li>
+          <li><a href="{{ "/docs/platform-integration/" | relURL }}">Platform ports</a></li>
+          <li><a href="{{ "/docs/governance/" | relURL }}">Governance &amp; ops</a></li>
+        </ul>
+      </div>
+    </div>
+
+    <h2 style="margin-top:2.5rem">All documents</h2>
+    <div class="doc-grid" style="margin-top:1rem">
+      {{ range .Pages.ByTitle }}
+      <a class="doc" href="{{ .RelPermalink }}">
+        <strong>{{ .Title }}</strong>
+        <span>{{ with .Description }}{{ . }}{{ else }}{{ .Summary | plainify | truncate 90 }}{{ end }}</span>
+      </a>
+      {{ end }}
+    </div>
+  </div>
+</article>
+{{ end }}

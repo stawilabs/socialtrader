@@ -1,0 +1,276 @@
+package chain
+
+import (
+	"encoding/hex"
+	"fmt"
+	"math/big"
+	"strings"
+
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
+)
+
+// PreparedTx is suggested calldata for wallet signing (non-custodial).
+type PreparedTx struct {
+	To          string `json:"to"`
+	Data        string `json:"data"`
+	Value       string `json:"value"`
+	ChainID     int64  `json:"chain_id"`
+	Description string `json:"description"`
+}
+
+type PrepareRequest struct {
+	Intent string            `json:"intent"`
+	Params map[string]string `json:"params"`
+}
+
+// Preparer builds transaction calldata from intents.
+type Preparer struct {
+	Addrs   Addresses
+	ChainID int64
+	obABI   abi.ABI
+	vABI    abi.ABI
+	ercABI  abi.ABI
+}
+
+func NewPreparer(addrs Addresses) (*Preparer, error) {
+	ob, err := orderBookABI()
+	if err != nil {
+		return nil, err
+	}
+	v, err := vaultABI()
+	if err != nil {
+		return nil, err
+	}
+	e, err := ERC20ABI()
+	if err != nil {
+		return nil, err
+	}
+	cid := addrs.ChainID
+	if cid == 0 {
+		cid = 31337
+	}
+	return &Preparer{Addrs: addrs, ChainID: cid, obABI: ob, vABI: v, ercABI: e}, nil
+}
+
+func (p *Preparer) Prepare(req PrepareRequest) (PreparedTx, error) {
+	switch strings.ToLower(req.Intent) {
+	case "approve":
+		return p.approve(req.Params)
+	case "deposit":
+		return p.deposit(req.Params)
+	case "withdraw":
+		return p.withdraw(req.Params)
+	case "claim_to_free":
+		return p.claimToFree(req.Params)
+	case "place_limit":
+		return p.placeLimit(req.Params)
+	case "place_ioc":
+		return p.placeIoc(req.Params)
+	case "cancel":
+		return p.cancel(req.Params)
+	case "mint": // mock token faucet for local onboarding
+		return p.mint(req.Params)
+	default:
+		return PreparedTx{}, fmt.Errorf("unknown intent %q", req.Intent)
+	}
+}
+
+func (p *Preparer) approve(params map[string]string) (PreparedTx, error) {
+	token := p.mustAddr(params, "token")
+	amount, err := parseBig(params["amount"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	spender := p.Addrs.Contracts["AssetVault"]
+	if spender == "" {
+		return PreparedTx{}, fmt.Errorf("AssetVault address missing")
+	}
+	data, err := p.ercABI.Pack("approve", common.HexToAddress(spender), amount)
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	return p.tx(token, data, "Approve vault to spend tokens"), nil
+}
+
+func (p *Preparer) deposit(params map[string]string) (PreparedTx, error) {
+	token := p.mustAddr(params, "token")
+	amount, err := parseBig(params["amount"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	vault := p.Addrs.Contracts["AssetVault"]
+	data, err := p.vABI.Pack("deposit", common.HexToAddress(token), amount)
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	return p.tx(vault, data, "Deposit into AssetVault"), nil
+}
+
+func (p *Preparer) withdraw(params map[string]string) (PreparedTx, error) {
+	token := p.mustAddr(params, "token")
+	amount, err := parseBig(params["amount"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	vault := p.Addrs.Contracts["AssetVault"]
+	data, err := p.vABI.Pack("withdraw", common.HexToAddress(token), amount)
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	return p.tx(vault, data, "Withdraw free balance"), nil
+}
+
+func (p *Preparer) claimToFree(params map[string]string) (PreparedTx, error) {
+	token := p.mustAddr(params, "token")
+	amount, err := parseBig(params["amount"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	vault := p.Addrs.Contracts["AssetVault"]
+	data, err := p.vABI.Pack("claimToFree", common.HexToAddress(token), amount)
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	return p.tx(vault, data, "Claim filled proceeds to free"), nil
+}
+
+func (p *Preparer) placeLimit(params map[string]string) (PreparedTx, error) {
+	isBid := strings.EqualFold(params["side"], "buy") || strings.EqualFold(params["is_bid"], "true")
+	price, err := parseU128(params["price"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	baseAmt, err := parseU128(params["base_amount"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	book := p.bookAddrFromParams(params)
+	if book == "" {
+		return PreparedTx{}, fmt.Errorf("order book address missing for market")
+	}
+	data, err := p.obABI.Pack("placeLimit", isBid, price, baseAmt)
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	side := "sell"
+	if isBid {
+		side = "buy"
+	}
+	return p.tx(book, data, fmt.Sprintf("Place limit %s", side)), nil
+}
+
+func (p *Preparer) placeIoc(params map[string]string) (PreparedTx, error) {
+	isBuy := strings.EqualFold(params["side"], "buy") || strings.EqualFold(params["is_buy"], "true")
+	price, err := parseU128(params["price"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	baseAmt, err := parseU128(params["base_amount"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	maxLevels := uint8(5)
+	book := p.bookAddrFromParams(params)
+	if book == "" {
+		return PreparedTx{}, fmt.Errorf("order book address missing for market")
+	}
+	data, err := p.obABI.Pack("placeIoc", isBuy, price, baseAmt, maxLevels)
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	return p.tx(book, data, "Place IOC order"), nil
+}
+
+func (p *Preparer) cancel(params map[string]string) (PreparedTx, error) {
+	id, ok := new(big.Int).SetString(params["order_id"], 10)
+	if !ok {
+		return PreparedTx{}, fmt.Errorf("invalid order_id")
+	}
+	book := p.bookAddrFromParams(params)
+	if book == "" {
+		return PreparedTx{}, fmt.Errorf("order book address missing for market")
+	}
+	data, err := p.obABI.Pack("cancel", id.Uint64())
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	return p.tx(book, data, "Cancel order"), nil
+}
+
+func (p *Preparer) mint(params map[string]string) (PreparedTx, error) {
+	token := p.mustAddr(params, "token")
+	to := p.mustAddr(params, "to")
+	amount, err := parseBig(params["amount"])
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	data, err := p.ercABI.Pack("mint", common.HexToAddress(to), amount)
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	return p.tx(token, data, "Mint mock tokens (local faucet)"), nil
+}
+
+func (p *Preparer) bookAddr() string {
+	return p.Addrs.Contracts["OrderBook"]
+}
+
+// bookAddrFromParams prefers explicit order_book (multi-market) then market key then default.
+func (p *Preparer) bookAddrFromParams(params map[string]string) string {
+	if ob := params["order_book"]; ob != "" {
+		return ob
+	}
+	if mid := params["market"]; mid != "" {
+		if m, ok := p.Addrs.Markets[mid]; ok && m.OrderBook != "" {
+			return m.OrderBook
+		}
+	}
+	if m, ok := p.Addrs.Markets["S_USDC"]; ok && m.OrderBook != "" {
+		return m.OrderBook
+	}
+	return p.bookAddr()
+}
+
+func (p *Preparer) mustAddr(params map[string]string, key string) string {
+	v := params[key]
+	if v == "" {
+		// resolve aliases
+		switch key {
+		case "token":
+			sym := strings.ToUpper(params["symbol"])
+			if sym == "USDC" {
+				return p.Addrs.Contracts["USDC"]
+			}
+			if sym == "WS" || sym == "S" {
+				return p.Addrs.Contracts["wS"]
+			}
+		}
+	}
+	return v
+}
+
+func (p *Preparer) tx(to string, data []byte, desc string) PreparedTx {
+	return PreparedTx{
+		To:          to,
+		Data:        "0x" + hex.EncodeToString(data),
+		Value:       "0",
+		ChainID:     p.ChainID,
+		Description: desc,
+	}
+}
+
+func parseBig(s string) (*big.Int, error) {
+	if s == "" {
+		return nil, fmt.Errorf("amount required")
+	}
+	v, ok := new(big.Int).SetString(s, 10)
+	if !ok {
+		return nil, fmt.Errorf("invalid amount %q", s)
+	}
+	return v, nil
+}
+
+func parseU128(s string) (*big.Int, error) {
+	return parseBig(s)
+}

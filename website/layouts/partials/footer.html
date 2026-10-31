@@ -1,0 +1,35 @@
+<footer class="site-footer">
+  <div class="footer-grid">
+    <div>
+      <div class="brand footer-brand">
+        <span class="logo">ST</span>
+        <span>{{ .Site.Title }}</span>
+      </div>
+      <p class="muted">{{ .Site.Params.description }}</p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <a href="{{ "/product/" | relURL }}">Overview</a>
+      <a href="{{ "/security/" | relURL }}">Security</a>
+      <a href="{{ .Site.Params.appURL }}">Launch App</a>
+      <a href="{{ .Site.Params.apiBaseURL }}/v1/agent">Agent API</a>
+    </div>
+    <div>
+      <h4>Learn</h4>
+      <a href="{{ "/docs/" | relURL }}">Documentation</a>
+      <a href="{{ "/blog/" | relURL }}">Blog</a>
+      <a href="{{ "/docs/architecture/" | relURL }}">Architecture</a>
+      <a href="{{ "/docs/revenue/" | relURL }}">Revenue model</a>
+    </div>
+    <div>
+      <h4>Company</h4>
+      <a href="{{ "/about/" | relURL }}">About</a>
+      <a href="{{ "/careers/" | relURL }}">Careers</a>
+      <a href="mailto:{{ .Site.Params.email }}">Contact</a>
+    </div>
+  </div>
+  <div class="footer-bottom">
+    <div>© {{ now.Year }} {{ .Site.Params.company }} · {{ .Site.Title }}</div>
+    <div class="muted">Not financial advice. Smart contracts carry risk. Spot markets only in LP-1.0.</div>
+  </div>
+</footer>

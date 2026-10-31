@@ -1,0 +1,23 @@
+{{ define "main" }}
+<article class="doc-page wide">
+  <div class="doc-page-inner">
+    <p class="doc-back"><a href="{{ "/" | relURL }}">← Home</a></p>
+    <h1>{{ .Title }}</h1>
+    <div class="doc-content lead">{{ .Content }}</div>
+    <div class="card-grid blog-grid">
+      {{ range .Pages.ByDate.Reverse }}
+      <a class="card card-link" href="{{ .RelPermalink }}">
+        <div class="card-meta">{{ .Date.Format "Jan 2, 2006" }}{{ with .Params.author }} · {{ . }}{{ end }}</div>
+        <h3>{{ .Title }}</h3>
+        <p>{{ .Summary | plainify | truncate 160 }}</p>
+        {{ with .Params.tags }}
+        <div class="tag-row">
+          {{ range . }}<span class="tag">{{ . }}</span>{{ end }}
+        </div>
+        {{ end }}
+      </a>
+      {{ end }}
+    </div>
+  </div>
+</article>
+{{ end }}

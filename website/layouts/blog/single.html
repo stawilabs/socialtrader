@@ -1,0 +1,16 @@
+{{ define "main" }}
+<article class="doc-page">
+  <div class="doc-page-inner">
+    <p class="doc-back"><a href="{{ "/blog/" | relURL }}">← Blog</a></p>
+    <h1>{{ .Title }}</h1>
+    <div class="card-meta" style="margin-bottom:1.5rem">
+      {{ .Date.Format "January 2, 2006" }}
+      {{ with .Params.author }} · {{ . }}{{ end }}
+      {{ with .Params.tags }} · {{ delimit . ", " }}{{ end }}
+    </div>
+    <div class="doc-content">
+      {{ .Content }}
+    </div>
+  </div>
+</article>
+{{ end }}

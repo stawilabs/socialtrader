@@ -1,0 +1,45 @@
+{{ define "main" }}
+<article class="doc-page wide">
+  <div class="doc-page-inner">
+    <p class="doc-back"><a href="{{ "/" | relURL }}">← Home</a></p>
+    <h1>{{ .Title }}</h1>
+    <div class="doc-content lead">
+      {{ .Content }}
+    </div>
+
+    <div class="careers-values">
+      <h2>How we hire</h2>
+      <div class="grid-3 tight">
+        <div class="card"><h3>Ownership</h3><p class="muted">Small team. You ship end-to-end with tests and docs.</p></div>
+        <div class="card"><h3>Security culture</h3><p class="muted">Threat models and invariants are part of the definition of done.</p></div>
+        <div class="card"><h3>Remote-first</h3><p class="muted">Async writing culture. Overlap hours for protocol decisions.</p></div>
+      </div>
+    </div>
+
+    <h2 class="roles-heading">Open roles</h2>
+    <div class="roles-list">
+      {{ range .Pages.ByDate.Reverse }}
+      <a class="role-card" href="{{ .RelPermalink }}">
+        <div>
+          <h3>{{ .Title }}</h3>
+          <p class="muted">{{ .Description }}</p>
+        </div>
+        <div class="role-meta">
+          <span>{{ .Params.department | default "Engineering" }}</span>
+          <span>{{ .Params.location | default "Remote" }}</span>
+          <span>{{ .Params.type | default "Full-time" }}</span>
+        </div>
+      </a>
+      {{ end }}
+    </div>
+
+    <div class="glass dark careers-banner" style="margin-top:2rem">
+      <div>
+        <h2>Don’t see a perfect fit?</h2>
+        <p class="muted">Send a short note and links to work. We hire generalists who sweat details.</p>
+      </div>
+      <a class="btn primary" href="mailto:{{ .Site.Params.careersEmail }}">Email careers</a>
+    </div>
+  </div>
+</article>
+{{ end }}

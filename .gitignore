@@ -1,0 +1,42 @@
+# Foundry
+contracts/cache/
+contracts/out/
+contracts/broadcast/
+contracts/deployments/local/
+
+# Go
+services/api/bin/
+.bin/
+*.exe
+*.test
+coverage.out
+vendor/
+.anvil.pid
+.api.pid
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+**/secrets/
+
+# Flutter
+apps/socialtrader/.dart_tool/
+apps/socialtrader/build/
+apps/socialtrader/.flutter-plugins
+apps/socialtrader/.flutter-plugins-dependencies
+
+# Node (web stubs)
+node_modules/
+apps/web/dist/
+
+# Local data
+*.log
+tmp/
+WORK_STATE.md

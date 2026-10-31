@@ -1,0 +1,55 @@
+# SocialTrader marketing + documentation site
+baseURL: "https://socialtrader.example/"
+languageCode: en-us
+title: SocialTrader
+copyright: "© Stawi Labs"
+
+enableRobotsTXT: true
+enableGitInfo: false
+
+pagination:
+  pagerSize: 10
+
+params:
+  description: "Discover verified on-chain traders. Spot CLOB. Non-custodial. Built for scale on Sonic."
+  apiBaseURL: "http://127.0.0.1:8080"
+  appURL: "http://127.0.0.1:8080"
+  takerFee: "0.10%"
+  tagline: "Sonic-native · Non-custodial · Spot CLOB"
+  company: "Stawi Labs"
+  email: "hello@stawilabs.com"
+  careersEmail: "careers@stawilabs.com"
+  twitter: ""
+  github: ""
+  network: "Sonic"
+  chainIdMainnet: "146"
+  chainIdTestnet: "14601"
+
+markup:
+  goldmark:
+    renderer:
+      unsafe: true
+  highlight:
+    style: monokai
+    lineNos: false
+
+menu:
+  main:
+    - name: Product
+      url: /product/
+      weight: 1
+    - name: Security
+      url: /security/
+      weight: 2
+    - name: Docs
+      url: /docs/
+      weight: 3
+    - name: Blog
+      url: /blog/
+      weight: 4
+    - name: Careers
+      url: /careers/
+      weight: 5
+    - name: For AI
+      url: /docs/agent-api/
+      weight: 6

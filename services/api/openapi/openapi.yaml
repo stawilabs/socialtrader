@@ -1,0 +1,212 @@
+openapi: 3.0.3
+info:
+  title: SocialTrader API
+  version: 1.0.0
+  description: LP-1.0 public API. Version /v1 is additive-only.
+servers:
+  - url: http://localhost:8080
+    description: Local
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe (requires live RPC)
+      responses:
+        "200":
+          description: Ready
+        "503":
+          description: Not ready
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      responses:
+        "200":
+          description: text/plain exposition format
+  /v1/system/solvency:
+    get:
+      operationId: systemSolvency
+      summary: Vault ERC20 held vs liability
+      responses:
+        "200":
+          description: Solvent
+        "503":
+          description: Divergence detected
+  /v1/leaderboard:
+    get:
+      operationId: leaderboard
+      summary: On-chain fill leaderboard with verification tiers
+      responses:
+        "200":
+          description: Ranked traders
+  /v1/fills/recent:
+    get:
+      operationId: recentFills
+      summary: Recent OrderMatched fills
+      responses:
+        "200":
+          description: Fill list
+  /v1/profiles/{wallet}:
+    get:
+      operationId: getProfile
+      summary: Trader profile by wallet
+      parameters:
+        - name: wallet
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Profile or skeleton
+  /v1/profiles:
+    post:
+      operationId: upsertProfile
+      summary: Upsert profile (local cache)
+      responses:
+        "200":
+          description: Saved
+  /v1/system/status:
+    get:
+      operationId: systemStatus
+      summary: Chain and indexer status
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatus"
+  /v1/system/flags:
+    get:
+      operationId: systemFlags
+      summary: Feature flags for clients
+      responses:
+        "200":
+          description: Flags map
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlagsResponse"
+  /v1/system/capabilities:
+    get:
+      operationId: systemCapabilities
+      summary: Chain and feature capabilities
+      responses:
+        "200":
+          description: Capabilities
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilitiesResponse"
+  /v1/social/feed:
+    get:
+      operationId: socialFeed
+      summary: Social feed (L2)
+      responses:
+        "501":
+          description: Feature disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/copy/strategies:
+    get:
+      operationId: copyStrategies
+      summary: Copy strategies (L3)
+      responses:
+        "501":
+          description: Feature disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/referrals/me:
+    get:
+      operationId: referralsMe
+      summary: Referral status (L4)
+      responses:
+        "501":
+          description: Feature disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok
+    SystemStatus:
+      type: object
+      required: [chain_id, metrics_degraded, matching_paused]
+      properties:
+        chain_id:
+          type: integer
+        indexer_head:
+          type: integer
+        chain_head:
+          type: integer
+        metrics_degraded:
+          type: boolean
+        matching_paused:
+          type: boolean
+        version:
+          type: string
+    FlagsResponse:
+      type: object
+      additionalProperties:
+        type: boolean
+      example:
+        trading: true
+        social: false
+        copy: false
+        referrals: false
+        maintenance_mode: false
+        leaderboard_public: true
+        webhooks: false
+        gas_sponsorship: false
+    CapabilitiesResponse:
+      type: object
+      properties:
+        api_version:
+          type: string
+        chain_id:
+          type: integer
+        markets:
+          type: array
+          items:
+            type: string
+        features:
+          type: object
+          additionalProperties:
+            type: boolean
+        addresses_hash:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+        feature:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string

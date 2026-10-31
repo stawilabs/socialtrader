@@ -1,0 +1,18 @@
+{{ define "main" }}
+<article class="doc-page">
+  <div class="doc-page-inner">
+    <p class="doc-back"><a href="{{ "/careers/" | relURL }}">← All roles</a></p>
+    <div class="role-header">
+      <h1>{{ .Title }}</h1>
+      <div class="role-meta inline">
+        <span>{{ .Params.department | default "Engineering" }}</span>
+        <span>{{ .Params.location | default "Remote" }}</span>
+        <span>{{ .Params.type | default "Full-time" }}</span>
+      </div>
+    </div>
+    <div class="doc-content">
+      {{ .Content }}
+    </div>
+  </div>
+</article>
+{{ end }}

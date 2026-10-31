@@ -1,0 +1,28 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:socialtrader/app.dart';
+import 'package:socialtrader/core/api/api_client.dart';
+import 'package:socialtrader/core/config.dart';
+import 'package:socialtrader/core/wallet/wallet_service.dart';
+import 'package:socialtrader/features/app_state.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  final config = AppConfig.fromEnvironment();
+  final api = ApiClient(baseUrl: config.apiBaseUrl);
+  final wallet = WalletService();
+
+  runApp(
+    MultiProvider(
+      providers: [
+        Provider.value(value: config),
+        Provider.value(value: api),
+        ChangeNotifierProvider.value(value: wallet),
+        ChangeNotifierProvider(
+          create: (_) => AppState(api: api, wallet: wallet)..bootstrap(),
+        ),
+      ],
+      child: const SocialTraderApp(),
+    ),
+  );
+}

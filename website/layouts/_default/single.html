@@ -1,0 +1,12 @@
+{{ define "main" }}
+<article class="doc-page">
+  <div class="doc-page-inner">
+    <p class="doc-back"><a href="{{ "/" | relURL }}">← Home</a></p>
+    <h1>{{ .Title }}</h1>
+    {{ with .Description }}<p class="hero-sub" style="text-align:left;margin:0 0 1.5rem">{{ . }}</p>{{ end }}
+    <div class="doc-content">
+      {{ .Content }}
+    </div>
+  </div>
+</article>
+{{ end }}

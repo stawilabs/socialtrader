@@ -1,0 +1,13 @@
+{{ define "main" }}
+<article class="doc-page">
+  <div class="doc-page-inner">
+    <p class="doc-back"><a href="{{ "/" | relURL }}">← Home</a></p>
+    <h1>{{ .Title | default "Docs" }}</h1>
+    <ul class="checks">
+      {{ range .Pages.ByTitle }}
+      <li><a href="{{ .RelPermalink }}">{{ .Title }}</a>{{ with .Description }} — {{ . }}{{ end }}</li>
+      {{ end }}
+    </ul>
+  </div>
+</article>
+{{ end }}
