@@ -1,10 +1,19 @@
 # Ship-ready status
 
-**Date:** 2026-07-12  
-**Verdict:** **Production-ready for staging / Sonic testnet** under TVL caps, with operator isolation, correct fee incidence, observability, and on-chain leaderboard.  
-**Mainnet uncapped:** after external audit + multisig/timelock (`USE_TIMELOCK=true`) + real USDC/wS.
+**Date:** 2026-11-01  
+**Verdict:** the 2026-07-12 verdict is withdrawn. The 2026-11-01 audit (baseline commit `bf0612e`) found
+the product had no pool or copy mechanism and the "verified performance" claim unimplemented. Status now
+tracks two plans:
 
-## Production gates closed (this revision)
+- Contracts: `docs/superpowers/plans/2026-11-01-pool-contracts.md` (Tasks 1–6 and 8 done: StrategyPool,
+  PoolFactory, keyless deploy; Task 7 invariants in progress). Audit closure items for OrderBook, AssetVault
+  and DeployLP1 are listed in `docs/superpowers/specs/2026-11-01-group-pool-trading-design.md` §5.3.
+- Service and app: `docs/superpowers/plans/2026-11-01-socialtrader-service.md`.
+
+**Target:** Sonic testnet (chain id 14601) with `USE_TIMELOCK=true`; mainnet after external audit of the
+pool contracts.
+
+## Production gates closed (2026-07 revision, still in force)
 
 | Gate | Status |
 |------|--------|
@@ -65,12 +74,13 @@ export USDC=0x… WS=0x…
 export PAUSER=0x…   # hot ops key
 export TREASURY=0x… # multisig
 export ADMIN=0x…    # deployer / proposer
+export POOL_CREATOR=0x… # socialtrader service principal (POOL_CREATOR_ROLE only); optional
 forge script script/DeployLP1.s.sol:DeployLP1 --rpc-url $RPC --broadcast
 ```
 
 Still required before uncapped mainnet:
 
-1. External audit (Vault, OrderBook, FeeRouter, Factory, Registry)  
+1. External audit (Vault, OrderBook, FeeRouter, Factory, Registry, StrategyPool, PoolFactory)  
 2. Multisig owns timelock proposers  
 3. Conservative TVL caps + monitoring on `socialtrader_solvency_fail_total`  
 4. Legal / geo disclaimers  
@@ -82,5 +92,8 @@ Still required before uncapped mainnet:
 - [x] Observability + readiness  
 - [x] On-chain leaderboard path  
 - [x] Local + CI e2e revenue  
+- [x] Audit findings on OrderBook / AssetVault / deploy closed with regression tests  
+- [x] StrategyPool + PoolFactory with unit, e2e and deploy tests  
+- [ ] StrategyPool invariants green  
 - [ ] External audit  
 - [ ] Mainnet uncapped  
