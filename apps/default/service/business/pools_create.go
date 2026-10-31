@@ -1,0 +1,151 @@
+package business
+
+import (
+	"context"
+	"fmt"
+	"math/big"
+	"strings"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/pitabwire/frame/v3/data"
+	"github.com/pitabwire/util"
+
+	"github.com/stawilabs/socialtrader/apps/default/service/models"
+	"github.com/stawilabs/socialtrader/pkg/chain"
+)
+
+// Contract bounds PoolFactory enforces; checked here so a bad request never
+// costs gas.
+const (
+	maxPerformanceFeeBps = 2000
+	maxSkinBps           = 10_000
+)
+
+// CreatePoolRequest is a room's request for a pool.
+type CreatePoolRequest struct {
+	RoomRef string
+	// MarketID is the market path id (S_USDC) or the on-chain bytes32 hex.
+	MarketID          string
+	PerformanceFeeBps uint32
+	MinLeaderSkinBps  uint32
+	MaxTvlQuote       string
+}
+
+// CreatePoolResult is the new pool.
+type CreatePoolResult struct {
+	Pool   string
+	TxHash string
+}
+
+// SetCreator enables CreatePool with the service's pool-creator key; nil
+// (no POOL_CREATOR_KEY_FILE) leaves the RPC disabled.
+func (s *PoolService) SetCreator(c chain.PoolCreator) { s.creator = c }
+
+// CanCreatePools reports whether the deployment holds a pool-creator key.
+func (s *PoolService) CanCreatePools() bool { return s.creator != nil }
+
+// CreatePool creates a pool for the caller's room with the service's
+// pool-creator key. The leader is the caller's linked wallet.
+func (s *PoolService) CreatePool(ctx context.Context, profileID string, req CreatePoolRequest) (CreatePoolResult, error) {
+	if profileID == "" {
+		return CreatePoolResult{}, fmt.Errorf("%w: a profile is required to create a pool", ErrUnauthenticated)
+	}
+	if s.creator == nil {
+		return CreatePoolResult{}, fmt.Errorf("%w: pool creation is disabled on this deployment", ErrFailedPrecondition)
+	}
+	params, err := s.createPoolParams(ctx, req)
+	if err != nil {
+		return CreatePoolResult{}, err
+	}
+	link, err := s.repos.Links.GetByProfile(ctx, profileID)
+	if err != nil {
+		if data.ErrorIsNoRows(err) {
+			return CreatePoolResult{}, fmt.Errorf("%w: link a wallet before creating a pool", ErrFailedPrecondition)
+		}
+		return CreatePoolResult{}, fmt.Errorf("load wallet link: %w", err)
+	}
+	params.Leader = common.HexToAddress(link.Wallet)
+
+	if _, err = s.repos.Pools.GetByRoomRef(ctx, req.RoomRef); err == nil {
+		return CreatePoolResult{}, fmt.Errorf("%w: room %s already has a pool", ErrAlreadyExists, req.RoomRef)
+	} else if !data.ErrorIsNoRows(err) {
+		return CreatePoolResult{}, fmt.Errorf("load pool by room: %w", err)
+	}
+
+	res, err := s.creator.CreatePool(ctx, params)
+	if err != nil {
+		return CreatePoolResult{}, fmt.Errorf("%w: create pool: %w", ErrChainUnavailable, err)
+	}
+	// Record the pool now so the room can use it before the indexer catches
+	// up; the indexer's upsert of the same address is idempotent.
+	pool := &models.Pool{
+		Address:           res.Pool.Hex(),
+		MarketID:          common.Hash(params.MarketID).Hex(),
+		Leader:            params.Leader.Hex(),
+		RoomRef:           req.RoomRef,
+		PerformanceFeeBps: params.PerformanceFeeBps,
+		MinLeaderSkinBps:  params.MinLeaderSkinBps,
+		MaxTvlQuote:       params.MaxTvlQuote.String(),
+		CreatedBlock:      res.Block,
+	}
+	if err = s.repos.Pools.Upsert(ctx, pool); err != nil {
+		util.Log(ctx).WithError(err).WithField("pool", res.Pool.Hex()).
+			Warn("pools -- created on chain but not recorded; the indexer will pick it up")
+	}
+	return CreatePoolResult{Pool: res.Pool.Hex(), TxHash: res.TxHash.Hex()}, nil
+}
+
+func (s *PoolService) createPoolParams(ctx context.Context, req CreatePoolRequest) (chain.CreatePoolParams, error) {
+	var p chain.CreatePoolParams
+	if strings.TrimSpace(req.RoomRef) == "" {
+		return p, fmt.Errorf("%w: room_ref is required", ErrValidation)
+	}
+	if req.PerformanceFeeBps > maxPerformanceFeeBps {
+		return p, fmt.Errorf("%w: performance_fee_bps must be at most %d", ErrValidation, maxPerformanceFeeBps)
+	}
+	if req.MinLeaderSkinBps > maxSkinBps {
+		return p, fmt.Errorf("%w: min_leader_skin_bps must be at most %d", ErrValidation, maxSkinBps)
+	}
+	maxTvl := big.NewInt(0)
+	if strings.TrimSpace(req.MaxTvlQuote) != "" {
+		v, ok := new(big.Int).SetString(strings.TrimSpace(req.MaxTvlQuote), 10)
+		if !ok || v.Sign() < 0 {
+			return p, fmt.Errorf("%w: max_tvl_quote must be a non-negative decimal integer", ErrValidation)
+		}
+		maxTvl = v
+	}
+	marketID, err := s.resolveMarketID(ctx, req.MarketID)
+	if err != nil {
+		return p, err
+	}
+	p.MarketID = marketID
+	p.PerformanceFeeBps = uint16(req.PerformanceFeeBps)
+	p.MinLeaderSkinBps = uint16(req.MinLeaderSkinBps)
+	p.MaxTvlQuote = maxTvl
+	p.RoomRef = strings.TrimSpace(req.RoomRef)
+	return p, nil
+}
+
+// resolveMarketID accepts a market path id or the on-chain bytes32 hex and
+// returns the bytes32 of a listed market.
+func (s *PoolService) resolveMarketID(ctx context.Context, ref string) ([32]byte, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return [32]byte{}, fmt.Errorf("%w: market_id is required", ErrValidation)
+	}
+	if m, err := s.markets.Get(ctx, ref); err == nil && m.MarketID != "" {
+		return common.HexToHash(m.MarketID), nil
+	}
+	if len(ref) == 66 && strings.HasPrefix(ref, "0x") {
+		list, err := s.markets.List(ctx)
+		if err != nil {
+			return [32]byte{}, fmt.Errorf("list markets: %w", err)
+		}
+		for _, m := range list {
+			if strings.EqualFold(m.MarketID, ref) {
+				return common.HexToHash(m.MarketID), nil
+			}
+		}
+	}
+	return [32]byte{}, fmt.Errorf("%w: market %s", ErrNotFound, ref)
+}

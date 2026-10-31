@@ -23,4 +23,6 @@ var (
 	// ErrFailedPrecondition is a call the deployment cannot serve yet (a
 	// missing key, an unlinked wallet).
 	ErrFailedPrecondition = errors.New("failed precondition")
+	// ErrAlreadyExists is a create for something that is already there.
+	ErrAlreadyExists = errors.New("already exists")
 )

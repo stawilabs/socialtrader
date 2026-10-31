@@ -70,6 +70,7 @@ type PoolService struct {
 	preparer   *chain.Preparer
 	head       HeadSource
 	reorgDepth uint64
+	creator    chain.PoolCreator
 }
 
 // NewPoolService creates the pool service. head may be nil (everything is

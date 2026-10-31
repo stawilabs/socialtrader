@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/frametests/definition"
 	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -70,6 +72,16 @@ type poolFixture struct {
 func (s *PoolServiceTestSuite) fixture(t *testing.T, dep *definition.DependencyOption, head uint64) *poolFixture {
 	ctx, svc := s.CreateService(t, dep)
 	workMan, dbPool := s.GetRepoDeps(ctx, svc)
+	f := newPoolFixture(t, ctx, dbPool, workMan)
+	f.head.block = head
+	return f
+}
+
+// newPoolFixture builds the pool service over an existing service's pool.
+func newPoolFixture(
+	t *testing.T, ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager,
+) *poolFixture {
+	t.Helper()
 	repos := business.PoolRepos{
 		Pools:       repository.NewPoolRepository(ctx, dbPool, workMan),
 		Memberships: repository.NewPoolMembershipRepository(ctx, dbPool, workMan),
@@ -78,8 +90,10 @@ func (s *PoolServiceTestSuite) fixture(t *testing.T, dep *definition.DependencyO
 	}
 	preparer, err := chain.NewPreparer(testAddrs())
 	require.NoError(t, err)
-	hs := &fakeBook{block: head}
-	catalog := &fakeCatalog{markets: map[string]*models.Market{"S_USDC": sUSDC()}}
+	hs := &fakeBook{}
+	market := sUSDC()
+	market.MarketID = marketHash.Hex()
+	catalog := &fakeCatalog{markets: map[string]*models.Market{"S_USDC": market}}
 	return &poolFixture{ctx: ctx, repos: repos, head: hs,
 		svc: business.NewPoolService(repos, catalog, preparer, hs, 10)}
 }

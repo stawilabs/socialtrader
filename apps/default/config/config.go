@@ -23,6 +23,12 @@ type SocialTraderConfig struct {
 	AddressesFile      string `envDefault:""                      env:"ADDRESSES_FILE"`
 	IndexerPollSeconds int    `envDefault:"3"                     env:"INDEXER_POLL_SECONDS"`
 	IndexerReorgDepth  uint64 `envDefault:"10"                    env:"INDEXER_REORG_DEPTH"`
+	IndexerStartBlock  uint64 `envDefault:"0"                     env:"INDEXER_START_BLOCK"`
+
+	// PoolCreatorKeyFile holds the one key the service has: the PoolFactory
+	// POOL_CREATOR_ROLE key that CreatePool sends with. Empty disables
+	// CreatePool (FailedPrecondition); it can never move member funds.
+	PoolCreatorKeyFile string `envDefault:"" env:"POOL_CREATOR_KEY_FILE"`
 
 	// Chat is where pool cards are posted (ChatService.SendEvent as the
 	// service principal). Empty disables posting (development).

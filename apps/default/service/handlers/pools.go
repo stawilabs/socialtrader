@@ -6,7 +6,9 @@ import (
 
 	"buf.build/gen/go/stawi/socialtrader/connectrpc/go/v2/socialtrader/v1/socialtraderv1connect"
 	socialtraderv1 "buf.build/gen/go/stawi/socialtrader/protocolbuffers/go/socialtrader/v1"
+	"connectrpc.com/connect/v2"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/pitabwire/frame/v3/security"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/stawilabs/socialtrader/apps/default/service/business"
@@ -133,6 +135,25 @@ func (s *PoolsServer) PrepareLeaderOrder(
 		return nil, toConnectError(ctx, err)
 	}
 	return preparedToAPI(tx), nil
+}
+
+// CreatePool creates a pool for the caller's room with the service's key.
+func (s *PoolsServer) CreatePool(
+	ctx context.Context, req *socialtraderv1.CreatePoolRequest,
+) (*socialtraderv1.CreatePoolResponse, error) {
+	profileID := security.ClaimsFromContext(ctx).GetProfileID()
+	if profileID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "a signed-in profile is required to create a pool")
+	}
+	res, err := s.pools.CreatePool(ctx, profileID, business.CreatePoolRequest{
+		RoomRef: req.GetRoomRef(), MarketID: req.GetMarketId(),
+		PerformanceFeeBps: req.GetPerformanceFeeBps(), MinLeaderSkinBps: req.GetMinLeaderSkinBps(),
+		MaxTvlQuote: req.GetMaxTvlQuote(),
+	})
+	if err != nil {
+		return nil, toConnectError(ctx, err)
+	}
+	return &socialtraderv1.CreatePoolResponse{Pool: res.Pool, TxHash: res.TxHash}, nil
 }
 
 var leaderOrderKinds = map[socialtraderv1.PrepareLeaderOrderRequest_Kind]chain.LeaderOrderKind{

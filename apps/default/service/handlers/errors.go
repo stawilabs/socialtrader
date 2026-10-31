@@ -45,6 +45,8 @@ func toConnectError(ctx context.Context, err error) error {
 		return connect.NewError(connect.CodePermissionDenied, err.Error()).WithCause(err)
 	case errors.Is(err, business.ErrFailedPrecondition):
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+	case errors.Is(err, business.ErrAlreadyExists):
+		return connect.NewError(connect.CodeAlreadyExists, err.Error()).WithCause(err)
 	case data.ErrorIsNoRows(err):
 		return connect.NewError(connect.CodeNotFound, msgNotFound).WithCause(err)
 	case errors.Is(err, business.ErrChainUnavailable):
