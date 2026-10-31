@@ -179,6 +179,23 @@ contract OrderBook is ReentrancyGuard {
 
     /// @notice Place GTC limit order. Crosses the spread if price is marketable.
     function placeLimit(bool isBid, uint128 price, uint128 baseAmount) external nonReentrant returns (uint64 orderId) {
+        return _placeLimit(isBid, price, baseAmount, 0);
+    }
+
+    /// @notice Same as placeLimit, with `hintPrice`: an existing level on the same side immediately better than
+    ///         `price`. A correct hint makes resting O(1) regardless of book depth; a wrong hint is ignored.
+    function placeLimitHinted(bool isBid, uint128 price, uint128 baseAmount, uint128 hintPrice)
+        external
+        nonReentrant
+        returns (uint64 orderId)
+    {
+        return _placeLimit(isBid, price, baseAmount, hintPrice);
+    }
+
+    function _placeLimit(bool isBid, uint128 price, uint128 baseAmount, uint128 hintPrice)
+        internal
+        returns (uint64 orderId)
+    {
         MarketRegistry.Market memory m = _liveMarket();
         _validateOrder(m, price, baseAmount);
         _requireMatchingEnabled();
@@ -219,7 +236,7 @@ contract OrderBook is ReentrancyGuard {
             active: true,
             quoteReserved: quoteLocked
         });
-        _enqueue(isBid, price, orderId, remaining);
+        _enqueue(isBid, price, orderId, remaining, hintPrice);
         openOrderCount++;
         openOrdersOf[msg.sender]++;
 
@@ -527,14 +544,16 @@ contract OrderBook is ReentrancyGuard {
         }
     }
 
-    function _enqueue(bool isBid, uint128 price, uint64 orderId, uint128 baseAmount) internal {
+    function _enqueue(bool isBid, uint128 price, uint64 orderId, uint128 baseAmount, uint128 hintPrice) internal {
         Level storage lvl = isBid ? bidLevels[price] : askLevels[price];
         if (!lvl.exists) {
             lvl.exists = true;
             lvl.head = orderId;
             lvl.tail = orderId;
             lvl.totalBase = baseAmount;
-            _insertPrice(isBid, price);
+            if (!_insertAfterHint(isBid, price, hintPrice)) {
+                _insertPrice(isBid, price);
+            }
         } else {
             uint64 tail = lvl.tail;
             orders[tail].next = orderId;
@@ -567,6 +586,28 @@ contract OrderBook is ReentrancyGuard {
         if (lvl.head == 0) {
             _removeEmptyLevel(!isBid, price);
         }
+    }
+
+    /// @dev Insert `price` directly after `hint` when `hint` is a live level immediately better than `price`.
+    function _insertAfterHint(bool isBid, uint128 price, uint128 hint) internal returns (bool) {
+        if (hint == 0 || hint == price) return false;
+        Level storage h = isBid ? bidLevels[hint] : askLevels[hint];
+        if (!h.exists) return false;
+        bool hintBetter = isBid ? hint > price : hint < price;
+        if (!hintBetter) return false;
+        uint128 nxt = h.nextPrice;
+        bool nextWorse = nxt == 0 || (isBid ? price > nxt : price < nxt);
+        if (!nextWorse) return false;
+
+        Level storage lvl = isBid ? bidLevels[price] : askLevels[price];
+        h.nextPrice = price;
+        lvl.prevPrice = hint;
+        lvl.nextPrice = nxt;
+        if (nxt != 0) {
+            if (isBid) bidLevels[nxt].prevPrice = price;
+            else askLevels[nxt].prevPrice = price;
+        }
+        return true;
     }
 
     function _insertPrice(bool isBid, uint128 price) internal {

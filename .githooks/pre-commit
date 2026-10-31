@@ -41,6 +41,7 @@ relevant_change=0
 while IFS= read -r f; do
   case "$f" in
     *.go|*.mod|*.sum|go.work|go.work.sum) relevant_change=1 ;;
+    *.sol|foundry.toml|foundry.lock|remappings.txt) relevant_change=1 ;;
     *.dart|pubspec.yaml|pubspec.lock|analysis_options.yaml) relevant_change=1 ;;
     *.ts|*.tsx|*.js|*.jsx|package.json|package-lock.json|yarn.lock|pnpm-lock.yaml) relevant_change=1 ;;
     *.py|requirements*.txt|pyproject.toml|setup.py|setup.cfg|Pipfile|poetry.lock) relevant_change=1 ;;

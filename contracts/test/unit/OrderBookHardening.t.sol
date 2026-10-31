@@ -281,4 +281,73 @@ contract OrderBookHardeningTest is Test {
         (, uint256 reservedAfter,) = vault.balanceOf(bob, address(usdc));
         assertEq(reservedAfter, 0, "cancel releases the exact remaining reserve");
     }
+
+    // ------------------------------------------------------------------
+    // Resting far from the top of book must not cost O(levels) when a hint is given
+    // ------------------------------------------------------------------
+
+    function test_placeLimitHinted_boundsInsertionGas() public {
+        // 6 makers x 30 distinct ask prices = 180 levels, each worse than the last.
+        uint128 worst = PRICE_2;
+        for (uint256 m = 0; m < 6; m++) {
+            address maker = makeAddr(string(abi.encodePacked("lvl", vm.toString(m))));
+            _fund(maker);
+            vm.startPrank(maker);
+            for (uint256 i = 0; i < 30; i++) {
+                worst += 1e4;
+                book.placeLimit(false, worst, 1e18);
+            }
+            vm.stopPrank();
+        }
+
+        vm.startPrank(alice);
+        uint256 g0 = gasleft();
+        book.placeLimit(false, worst + 1e4, 1e18);
+        uint256 unhinted = g0 - gasleft();
+
+        uint256 g1 = gasleft();
+        uint64 id = book.placeLimitHinted(false, worst + 2e4, 1e18, worst + 1e4);
+        uint256 hinted = g1 - gasleft();
+        vm.stopPrank();
+
+        assertGt(id, 0);
+        // Resting any order costs ~160k (order storage, vault reserve, level creation). The walk over
+        // 181 levels adds >100k on top; the hint removes it entirely.
+        assertLt(hinted, 200_000, "hinted insertion is constant cost");
+        assertGt(unhinted, hinted + 100_000, "hint must skip the level walk");
+        (uint128[] memory ap,,,) = _asks(200);
+        assertEq(ap[181], worst + 2e4, "inserted at the correct position");
+    }
+
+    function test_placeLimitHinted_wrongHintFallsBackToWalk() public {
+        vm.startPrank(alice);
+        book.placeLimit(false, PRICE_2, 1e18);
+        book.placeLimit(false, PRICE_2 + 2e4, 1e18);
+        // hint points at a level that is not adjacent to the new price; result must still be sorted
+        uint64 id = book.placeLimitHinted(false, PRICE_2 + 1e4, 1e18, PRICE_2 + 2e4);
+        vm.stopPrank();
+        assertGt(id, 0);
+        (uint128[] memory ap,,,) = _asks(3);
+        assertEq(ap[0], PRICE_2);
+        assertEq(ap[1], PRICE_2 + 1e4);
+        assertEq(ap[2], PRICE_2 + 2e4);
+    }
+
+    function test_placeLimitHinted_marketableOrderStillMatches() public {
+        vm.prank(bob);
+        book.placeLimit(false, PRICE_2, 1e18);
+        vm.prank(alice);
+        uint64 id = book.placeLimitHinted(true, PRICE_2, 1e18, 0);
+        assertEq(id, 0, "fully matched as taker");
+        assertEq(book.bestAsk(), 0);
+    }
+
+    function _asks(uint8 limit)
+        internal
+        view
+        returns (uint128[] memory, uint128[] memory, uint128[] memory, uint128[] memory)
+    {
+        (uint128[] memory bp, uint128[] memory bs, uint128[] memory ap, uint128[] memory asz) = book.topOfBook(limit);
+        return (ap, asz, bp, bs);
+    }
 }
