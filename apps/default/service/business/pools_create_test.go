@@ -3,6 +3,7 @@ package business_test
 import (
 	"context"
 	"math/big"
+	"strings"
 	"sync"
 	"testing"
 
@@ -160,6 +161,72 @@ func (s *PoolCreateTestSuite) TestPools_CreatePoolRequiresRoomOwnerOrAdmin() {
 		ps.svc.SetChat(nil)
 		_, err = ps.svc.CreatePool(ctx, profile, business.CreatePoolRequest{RoomRef: "room-10", MarketID: "S_USDC"})
 		require.ErrorIs(t, err, business.ErrFailedPrecondition)
+	})
+}
+
+func (s *PoolCreateTestSuite) TestPools_CreatePoolRejectsNonCanonicalRoomRef() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		ps := newPoolFixture(t, ctx, dbPool, workMan)
+		creator := &fakeCreator{pool: poolAddr}
+		ps.svc.SetCreator(creator)
+		chatFake := chat.NewFake()
+		ps.svc.SetChat(chatFake)
+		profile := util.IDString()
+		_, err := ps.repos.Links.Link(ctx, profile, leaderAddr.Hex())
+		require.NoError(t, err)
+		chatFake.SetRoles("room-abc", profile, []string{"owner"})
+
+		for _, bad := range []string{"Room-ABC", "ab", "room abc", "room/abc", "room.abc", "x" + strings.Repeat("y", 40)} {
+			_, err = ps.svc.CreatePool(ctx, profile, business.CreatePoolRequest{RoomRef: bad, MarketID: "S_USDC"})
+			require.ErrorIs(t, err, business.ErrValidation, "room_ref %q must match [0-9a-z_-]{3,40}", bad)
+		}
+		require.Empty(t, creator.calls)
+
+		// Surrounding whitespace is trimmed; the one canonical value is used
+		// for verification, the transaction and the stored row.
+		res, err := ps.svc.CreatePool(ctx, profile, business.CreatePoolRequest{RoomRef: "  room-abc\n", MarketID: "S_USDC"})
+		require.NoError(t, err)
+		require.Equal(t, "room-abc", creator.calls[0].RoomRef)
+		pool, err := ps.repos.Pools.GetByAddress(ctx, res.Pool)
+		require.NoError(t, err)
+		require.Equal(t, "room-abc", pool.RoomRef)
+	})
+}
+
+func (s *PoolCreateTestSuite) TestPools_CreatePoolDuplicateRoomRefRefused() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		ps := newPoolFixture(t, ctx, dbPool, workMan)
+		creator := &fakeCreator{pool: poolAddr}
+		ps.svc.SetCreator(creator)
+		chatFake := chat.NewFake()
+		ps.svc.SetChat(chatFake)
+		profile := util.IDString()
+		_, err := ps.repos.Links.Link(ctx, profile, leaderAddr.Hex())
+		require.NoError(t, err)
+		chatFake.SetRoles("room-dup", profile, []string{"owner"})
+
+		_, err = ps.svc.CreatePool(ctx, profile, business.CreatePoolRequest{RoomRef: "room-dup", MarketID: "S_USDC"})
+		require.NoError(t, err)
+		creator.pool = pool2Addr
+		_, err = ps.svc.CreatePool(ctx, profile, business.CreatePoolRequest{RoomRef: " room-dup ", MarketID: "S_USDC"})
+		require.ErrorIs(t, err, business.ErrAlreadyExists, "a room has one pool, however the ref is spelled")
+		require.Len(t, creator.calls, 1)
+
+		// The database refuses a second pool for the room even if a writer
+		// bypassed the service's check.
+		err = ps.repos.Pools.Upsert(ctx, &models.Pool{Address: pool2Addr.Hex(), MarketID: marketHash.Hex(),
+			Leader: leaderAddr.Hex(), RoomRef: "room-dup", CreatedBlock: 50})
+		require.Error(t, err, "pools.room_ref is unique")
+
+		// Pools discovered without a room reference do not collide.
+		for _, addr := range []string{"0x0000000000000000000000000000000000000101", "0x0000000000000000000000000000000000000102"} {
+			require.NoError(t, ps.repos.Pools.Upsert(ctx, &models.Pool{Address: addr, MarketID: marketHash.Hex(),
+				Leader: leaderAddr.Hex(), CreatedBlock: 51}))
+		}
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"regexp"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -41,6 +42,20 @@ type CreatePoolResult struct {
 // roomCreatorRoles are the chat room roles allowed to bind a pool to a room.
 var roomCreatorRoles = map[string]bool{"owner": true, "admin": true}
 
+// roomRefPattern is chat's room id shape; a room_ref is normalised to it once
+// and that single value is verified, sent on chain and stored, so two
+// spellings can never name one room.
+var roomRefPattern = regexp.MustCompile(`^[0-9a-z_-]{3,40}$`)
+
+// canonicalRoomRef trims the ref and requires chat's room id shape.
+func canonicalRoomRef(ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if !roomRefPattern.MatchString(ref) {
+		return "", fmt.Errorf("%w: room_ref must match %s", ErrValidation, roomRefPattern.String())
+	}
+	return ref, nil
+}
+
 // SetChat gives CreatePool the chat client that verifies the caller runs the
 // room; nil (no chat) leaves room bindings unverifiable and CreatePool
 // disabled.
@@ -62,6 +77,11 @@ func (s *PoolService) CreatePool(ctx context.Context, profileID string, req Crea
 	if s.creator == nil {
 		return CreatePoolResult{}, fmt.Errorf("%w: pool creation is disabled on this deployment", ErrFailedPrecondition)
 	}
+	roomRef, err := canonicalRoomRef(req.RoomRef)
+	if err != nil {
+		return CreatePoolResult{}, err
+	}
+	req.RoomRef = roomRef
 	params, err := s.createPoolParams(ctx, req)
 	if err != nil {
 		return CreatePoolResult{}, err
@@ -75,12 +95,12 @@ func (s *PoolService) CreatePool(ctx context.Context, profileID string, req Crea
 	}
 	params.Leader = common.HexToAddress(link.Wallet)
 
-	if err = s.verifyRoomBinding(ctx, params.RoomRef, profileID); err != nil {
+	if err = s.verifyRoomBinding(ctx, roomRef, profileID); err != nil {
 		return CreatePoolResult{}, err
 	}
 
-	if _, err = s.repos.Pools.GetByRoomRef(ctx, req.RoomRef); err == nil {
-		return CreatePoolResult{}, fmt.Errorf("%w: room %s already has a pool", ErrAlreadyExists, req.RoomRef)
+	if _, err = s.repos.Pools.GetByRoomRef(ctx, roomRef); err == nil {
+		return CreatePoolResult{}, fmt.Errorf("%w: room %s already has a pool", ErrAlreadyExists, roomRef)
 	} else if !data.ErrorIsNoRows(err) {
 		return CreatePoolResult{}, fmt.Errorf("load pool by room: %w", err)
 	}
@@ -95,7 +115,7 @@ func (s *PoolService) CreatePool(ctx context.Context, profileID string, req Crea
 		Address:           res.Pool.Hex(),
 		MarketID:          common.Hash(params.MarketID).Hex(),
 		Leader:            params.Leader.Hex(),
-		RoomRef:           req.RoomRef,
+		RoomRef:           roomRef,
 		PerformanceFeeBps: params.PerformanceFeeBps,
 		MinLeaderSkinBps:  params.MinLeaderSkinBps,
 		MaxTvlQuote:       params.MaxTvlQuote.String(),
@@ -133,9 +153,6 @@ func (s *PoolService) verifyRoomBinding(ctx context.Context, roomRef, profileID 
 
 func (s *PoolService) createPoolParams(ctx context.Context, req CreatePoolRequest) (chain.CreatePoolParams, error) {
 	var p chain.CreatePoolParams
-	if strings.TrimSpace(req.RoomRef) == "" {
-		return p, fmt.Errorf("%w: room_ref is required", ErrValidation)
-	}
 	if req.PerformanceFeeBps > maxPerformanceFeeBps {
 		return p, fmt.Errorf("%w: performance_fee_bps must be at most %d", ErrValidation, maxPerformanceFeeBps)
 	}
@@ -158,7 +175,7 @@ func (s *PoolService) createPoolParams(ctx context.Context, req CreatePoolReques
 	p.PerformanceFeeBps = uint16(req.PerformanceFeeBps)
 	p.MinLeaderSkinBps = uint16(req.MinLeaderSkinBps)
 	p.MaxTvlQuote = maxTvl
-	p.RoomRef = strings.TrimSpace(req.RoomRef)
+	p.RoomRef = req.RoomRef
 	return p, nil
 }
 

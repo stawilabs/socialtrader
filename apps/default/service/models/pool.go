@@ -9,9 +9,12 @@ import (
 // Pool is a StrategyPool the indexer saw created. Address is stored lowercase.
 type Pool struct {
 	data.BaseModel
-	Address           string `gorm:"type:varchar(42);uniqueIndex:idx_pool_address"`
-	MarketID          string `gorm:"type:varchar(66);index"`
-	Leader            string `gorm:"type:varchar(42);index"`
+	Address  string `gorm:"type:varchar(42);uniqueIndex:idx_pool_address"`
+	MarketID string `gorm:"type:varchar(66);index"`
+	Leader   string `gorm:"type:varchar(42);index"`
+	// RoomRef is the chat room the pool is bound to; unique per room (partial
+	// index in the SQL migration, so pools discovered without a ref do not
+	// collide).
 	RoomRef           string `gorm:"type:varchar(120);index"`
 	PerformanceFeeBps uint16
 	MinLeaderSkinBps  uint16
