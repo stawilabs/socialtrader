@@ -26,6 +26,8 @@ type LinkNonce struct {
 	data.BaseModel
 	Nonce     string `gorm:"type:varchar(64);uniqueIndex:idx_link_nonce"`
 	ProfileID string `gorm:"type:varchar(50);index"`
+	// Wallet is the EIP-55 address the message was issued for.
+	Wallet    string `gorm:"type:varchar(42)"`
 	Message   string `gorm:"type:text"`
 	ExpiresAt time.Time
 	Used      bool

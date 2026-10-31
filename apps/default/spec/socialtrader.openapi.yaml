@@ -1561,6 +1561,11 @@ components:
       additionalProperties: false
     socialtrader.v1.IssueNonceRequest:
       type: object
+      properties:
+        wallet:
+          type: string
+          title: wallet
+          description: The wallet that will sign; EIP-4361 puts the address in the message.
       title: IssueNonceRequest
       additionalProperties: false
     socialtrader.v1.IssueNonceResponse:

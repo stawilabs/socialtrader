@@ -82,6 +82,9 @@ type LinkNonceRepository interface {
 	// Consume marks the nonce used if it belongs to the profile, is unused and
 	// unexpired, and returns it; nil when it cannot be consumed.
 	Consume(ctx context.Context, nonce, profileID string) (*models.LinkNonce, error)
+	// ConsumeLatest consumes the profile's newest unused, unexpired nonce
+	// issued for wallet and returns it; nil when there is none.
+	ConsumeLatest(ctx context.Context, profileID, wallet string) (*models.LinkNonce, error)
 }
 
 type linkNonceRepository struct {
@@ -108,6 +111,23 @@ func (r *linkNonceRepository) Consume(ctx context.Context, nonce, profileID stri
 	}
 	if len(rows) == 0 {
 		return nil, nil //nolint:nilnil // nil means the nonce could not be consumed; the caller checks it
+	}
+	return &rows[0], nil
+}
+
+func (r *linkNonceRepository) ConsumeLatest(ctx context.Context, profileID, wallet string) (*models.LinkNonce, error) {
+	var rows []models.LinkNonce
+	now := time.Now()
+	err := r.Pool().DB(ctx, false).Raw(`UPDATE link_nonces SET used = true, modified_at = ?
+		WHERE id = (SELECT id FROM link_nonces
+			WHERE profile_id = ? AND lower(wallet) = ? AND used = false AND expires_at > ? AND deleted_at IS NULL
+			ORDER BY created_at DESC LIMIT 1)
+		RETURNING *`, now, profileID, lowerAddr(wallet), now).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil //nolint:nilnil // nil means nothing could be consumed; the caller checks it
 	}
 	return &rows[0], nil
 }

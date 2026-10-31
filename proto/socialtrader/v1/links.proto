@@ -79,7 +79,10 @@ service LinkService {
   }
 }
 
-message IssueNonceRequest {}
+message IssueNonceRequest {
+  // The wallet that will sign; EIP-4361 puts the address in the message.
+  string wallet = 1;
+}
 
 message IssueNonceResponse {
   string nonce = 1;
