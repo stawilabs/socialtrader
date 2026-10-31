@@ -8,9 +8,23 @@ export PATH := $(HOME)/.foundry/bin:$(PATH)
 ROOT      := $(shell pwd)
 CONTRACTS := $(ROOT)/contracts
 
-# Bootstrap: download shared Makefile.common if missing
+# Bootstrap: download the shared Makefile.common pinned to an immutable commit
+# of antinvestor/common and verify its sha256 before including it. A checksum
+# mismatch deletes the download and fails the build (fail closed).
+#
+# To bump: set MAKEFILE_COMMON_SHA to the new commit, download the file,
+# `sha256sum` it, and update MAKEFILE_COMMON_SHA256.
+MAKEFILE_COMMON_SHA    := f333212e1c0a8d02ceb14ad26d658f150ce19e9a
+MAKEFILE_COMMON_SHA256 := 242233fce36c88679ee3c7fb942e94004e070d62866f386575b94544ba7d3582
+MAKEFILE_COMMON_URL    := https://raw.githubusercontent.com/antinvestor/common/$(MAKEFILE_COMMON_SHA)/Makefile.common
+
 ifeq (,$(wildcard .tmp/Makefile.common))
-  $(shell mkdir -p .tmp && curl -sSfL https://raw.githubusercontent.com/antinvestor/common/main/Makefile.common -o .tmp/Makefile.common)
+  $(shell mkdir -p .tmp && curl -sSfL $(MAKEFILE_COMMON_URL) -o .tmp/Makefile.common)
+endif
+MAKEFILE_COMMON_ACTUAL := $(shell sha256sum .tmp/Makefile.common 2>/dev/null | cut -d' ' -f1)
+ifneq ($(MAKEFILE_COMMON_ACTUAL),$(MAKEFILE_COMMON_SHA256))
+  $(shell rm -f .tmp/Makefile.common)
+  $(error .tmp/Makefile.common sha256 mismatch: got "$(MAKEFILE_COMMON_ACTUAL)", want $(MAKEFILE_COMMON_SHA256); refusing to include an unverified Makefile)
 endif
 
 include .tmp/Makefile.common

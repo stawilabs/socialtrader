@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/pitabwire/frame/v3/config"
@@ -126,5 +127,18 @@ func validateQueueURI(uri, name string) error {
 		}
 	}
 
-	return fmt.Errorf("%s has invalid scheme (must be one of: %s): %s", name, strings.Join(validSchemes, ", "), uri)
+	return fmt.Errorf("%s has invalid scheme (must be one of: %s): %s",
+		name, strings.Join(validSchemes, ", "), redactURI(uri))
+}
+
+// redactURI returns the URI with any userinfo password masked, so a queue URI
+// carrying credentials never reaches an error message or a log. An unparsable
+// value is reported by its scheme alone.
+func redactURI(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil {
+		scheme, _, _ := strings.Cut(uri, "://")
+		return scheme + "://<unparsable>"
+	}
+	return u.Redacted()
 }

@@ -151,3 +151,9 @@ require (
 	gorm.io/driver/postgres v1.6.3 // indirect
 	gorm.io/gorm v1.31.2 // indirect
 )
+
+// Vendored, generated from proto/ with buf.gen.go.yaml; never pushed to the BSR.
+replace (
+	buf.build/gen/go/stawi/socialtrader/connectrpc/go/v2 => ./gen/go/connectrpc
+	buf.build/gen/go/stawi/socialtrader/protocolbuffers/go => ./gen/go/protocolbuffers
+)

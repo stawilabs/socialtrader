@@ -68,3 +68,16 @@ func TestConfig_ValidateRejectsNonPositiveIntervals(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_ValidateNeverEchoesQueueCredentials(t *testing.T) {
+	cfg, err := frconfig.FromEnv[config.SocialTraderConfig]()
+	require.NoError(t, err)
+
+	cfg.QueueChatRoomEventsURI = "ftp://user:s3cret@queue.internal:21/chat"
+
+	err = cfg.Validate()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "QueueChatRoomEventsURI")
+	require.NotContains(t, err.Error(), "s3cret", "credentials must never reach logs")
+	require.NotContains(t, err.Error(), cfg.QueueChatRoomEventsURI)
+}

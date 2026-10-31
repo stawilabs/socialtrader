@@ -1,0 +1,150 @@
+// Copyright 2023-2026 Stawi Labs
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package socialtrader.v1;
+
+import "common/v1/permissions.proto";
+import "gnostic/openapi/v3/annotations.proto";
+
+option go_package = "github.com/stawilabs/socialtrader/gen/go/socialtrader/v1;socialtraderv1";
+option java_multiple_files = true;
+option java_package = "socialtraderv1";
+option (gnostic.openapi.v3.document) = {
+  info: {
+    title: "SocialTrader Service"
+    version: "v1.0.0"
+    description: "Non-custodial on-chain CLOB and group strategy pools. The service indexes pools and fills, links chat rooms to pools, and prepares calldata that wallets sign; it never holds member funds."
+    contact: {
+      name: "Stawi Labs"
+      url: "https://github.com/stawilabs/socialtrader"
+      email: "info@stawi.org"
+    }
+    license: {
+      name: "Apache License"
+      url: "https://github.com/stawilabs/socialtrader/blob/main/LICENSE"
+    }
+  }
+  components: {
+    security_schemes: {
+      additional_properties: [
+        {
+          name: "BearerAuth"
+          value: {
+            security_scheme: {
+              type: "http"
+              scheme: "bearer"
+              bearer_format: "JWT"
+            }
+          }
+        }
+      ]
+    }
+  }
+};
+
+// MarketService lists the spot markets and reads their order books.
+service MarketService {
+  option (common.v1.service_permissions) = {
+    namespace: "service_socialtrader"
+    permissions: ["market_view"]
+    role_bindings: [
+      {
+        role: ROLE_OWNER
+        permissions: ["market_view"]
+      },
+      {
+        role: ROLE_ADMIN
+        permissions: ["market_view"]
+      },
+      {
+        role: ROLE_MEMBER
+        permissions: ["market_view"]
+      },
+      {
+        role: ROLE_VIEWER
+        permissions: ["market_view"]
+      }
+    ]
+  };
+
+  // Lists the active markets. Public: market data is read by wallets that have no profile.
+  rpc ListMarkets(ListMarketsRequest) returns (ListMarketsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["market_view"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "List markets"
+      description: "Returns every active spot market with its token metadata and order book address."
+    };
+  }
+
+  // Reads the top of book for a market.
+  rpc GetBook(GetBookRequest) returns (GetBookResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["market_view"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Order book"
+      description: "Top of book read from chain as of a block; never a cached or empty success."
+    };
+  }
+}
+
+message Market {
+  string id = 1;
+  string symbol = 2;
+  string market_id = 3;
+  string base = 4;
+  string quote = 5;
+  string order_book = 6;
+  string base_symbol = 7;
+  string quote_symbol = 8;
+  uint32 base_decimals = 9;
+  uint32 quote_decimals = 10;
+  string lot_size = 11;
+  string min_notional = 12;
+  uint32 taker_fee_bps = 13;
+  bool active = 14;
+}
+
+message ListMarketsRequest {}
+
+message ListMarketsResponse {
+  repeated Market markets = 1;
+}
+
+message GetBookRequest {
+  string market_id = 1;
+  uint32 depth = 2;
+}
+
+message BookLevel {
+  string price = 1;
+  string size = 2;
+}
+
+message GetBookResponse {
+  repeated BookLevel bids = 1;
+  repeated BookLevel asks = 2;
+  string last_trade_price = 3;
+  string best_bid = 4;
+  string best_ask = 5;
+  uint64 as_of_block = 6;
+}

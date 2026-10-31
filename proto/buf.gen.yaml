@@ -1,0 +1,14 @@
+version: v2
+managed:
+  enabled: true
+
+plugins:
+  # OpenAPI spec generation: one document for every socialtrader.v1 service,
+  # embedded by apps/default and served at /openapi.yaml.
+  - remote: buf.build/community/sudorandom-connect-openapi:v0.28.0
+    out: ../apps/default/spec
+    opt:
+      - features=connectrpc;gnostic;protovalidate
+      - content-types=json
+      - allow-get
+      - path=socialtrader.openapi.yaml

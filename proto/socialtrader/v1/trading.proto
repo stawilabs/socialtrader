@@ -1,0 +1,136 @@
+// Copyright 2023-2026 Stawi Labs
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package socialtrader.v1;
+
+import "common/v1/permissions.proto";
+import "gnostic/openapi/v3/annotations.proto";
+
+option go_package = "github.com/stawilabs/socialtrader/gen/go/socialtrader/v1;socialtraderv1";
+option java_multiple_files = true;
+option java_package = "socialtraderv1";
+
+// TradingService prepares vault and order calldata for a wallet to sign and
+// reads a wallet's vault portfolio. The wallet signature is the authority, so
+// prepare calls are reachable anonymously.
+service TradingService {
+  option (common.v1.service_permissions) = {
+    namespace: "service_socialtrader"
+    permissions: ["trading_prepare"]
+    role_bindings: [
+      {
+        role: ROLE_OWNER
+        permissions: ["trading_prepare"]
+      },
+      {
+        role: ROLE_ADMIN
+        permissions: ["trading_prepare"]
+      },
+      {
+        role: ROLE_MEMBER
+        permissions: ["trading_prepare"]
+      }
+    ]
+  };
+
+  // Prepares calldata for one intent: approve, deposit, withdraw, claim_to_free,
+  // place_limit, place_ioc, cancel (and mint on local anvil deployments).
+  rpc PrepareTx(PrepareTxRequest) returns (PreparedTx) {
+    option (common.v1.method_permissions) = {
+      permissions: ["trading_prepare"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Prepare a transaction"
+      description: "Builds unsigned calldata for a trading intent. The wallet signs and sends it; the service never holds a key."
+    };
+  }
+
+  // Reads a wallet's vault balances per token.
+  rpc GetPortfolio(GetPortfolioRequest) returns (GetPortfolioResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["trading_prepare"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Vault portfolio"
+      description: "Free, reserved and claimable balances of a wallet for every known token."
+    };
+  }
+
+  // Compares vault holdings to liabilities for every known token.
+  rpc GetSolvency(GetSolvencyRequest) returns (GetSolvencyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["trading_prepare"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Vault solvency"
+      description: "Held versus owed per token as read from chain."
+    };
+  }
+}
+
+// PreparedTx is unsigned calldata for a wallet to sign (non-custodial).
+message PreparedTx {
+  string to = 1;
+  string data = 2;
+  string value = 3;
+  int64 chain_id = 4;
+  string description = 5;
+}
+
+message PrepareTxRequest {
+  // approve|deposit|withdraw|claim_to_free|place_limit|place_ioc|cancel|mint
+  string intent = 1;
+  map<string, string> params = 2;
+}
+
+message GetPortfolioRequest {
+  string wallet = 1;
+}
+
+message Balance {
+  string token = 1;
+  string symbol = 2;
+  string free = 3;
+  string reserved = 4;
+  string claimable = 5;
+}
+
+message GetPortfolioResponse {
+  string wallet = 1;
+  repeated Balance balances = 2;
+}
+
+message GetSolvencyRequest {}
+
+message SolvencyReport {
+  string token = 1;
+  string held = 2;
+  string user_liability = 3;
+  string protocol_fees = 4;
+  string total_owed = 5;
+  bool ok = 6;
+  string divergence = 7;
+}
+
+message GetSolvencyResponse {
+  bool ok = 1;
+  repeated SolvencyReport tokens = 2;
+}

@@ -1,0 +1,38 @@
+# Regenerates the vendored Go modules in gen/go/protocolbuffers (messages) and
+# gen/go/connectrpc (Connect clients and handlers), which go.work (and the
+# replace directives in go.mod) use in place of the buf.build/gen/go/stawi/
+# socialtrader modules. The protos are never pushed to the BSR from here, so
+# the vendored modules are the only copy.
+# Run from this directory after changing a proto:
+#
+#   buf generate --template buf.gen.go.yaml
+#
+# Managed mode maps this module, and every dependency, onto the import paths
+# of the BSR Go modules, which keeps the vendored module interchangeable with
+# a published one. Afterwards run goimports over the output so the files match
+# what the published module would ship.
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      module: buf.build/stawi/socialtrader
+      value: buf.build/gen/go/stawi/socialtrader/protocolbuffers/go
+    - file_option: go_package_prefix
+      module: buf.build/antinvestor/common
+      value: buf.build/gen/go/antinvestor/common/protocolbuffers/go
+    - file_option: go_package_prefix
+      module: buf.build/bufbuild/protovalidate
+      value: buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go
+    - file_option: go_package_prefix
+      module: buf.build/gnostic/gnostic
+      value: buf.build/gen/go/gnostic/gnostic/protocolbuffers/go
+plugins:
+  - remote: buf.build/protocolbuffers/go:v1.36.12
+    out: ../gen/go/protocolbuffers
+    opt: paths=source_relative
+  # connect-go v2: the BSR publishes this output as the separate
+  # buf.build/gen/go/stawi/socialtrader/connectrpc/go/v2 module.
+  - remote: buf.build/connectrpc/go:v2.0.0
+    out: ../gen/go/connectrpc
+    opt: paths=source_relative

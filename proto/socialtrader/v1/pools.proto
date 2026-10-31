@@ -1,0 +1,288 @@
+// Copyright 2023-2026 Stawi Labs
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package socialtrader.v1;
+
+import "common/v1/permissions.proto";
+import "gnostic/openapi/v3/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "socialtrader/v1/trading.proto";
+
+option go_package = "github.com/stawilabs/socialtrader/gen/go/socialtrader/v1;socialtraderv1";
+option java_multiple_files = true;
+option java_package = "socialtraderv1";
+
+// PoolService reads indexed strategy pools and prepares the calldata that
+// members and leaders sign. Reads and prepares are public: the wallet
+// signature is the authority. CreatePool is the one write the service
+// performs itself, with its pool-creator key, for an authenticated caller.
+service PoolService {
+  option (common.v1.service_permissions) = {
+    namespace: "service_socialtrader"
+    permissions: [
+      "pool_view",
+      "pool_prepare",
+      "pool_create"
+    ]
+    role_bindings: [
+      {
+        role: ROLE_OWNER
+        permissions: [
+          "pool_view",
+          "pool_prepare",
+          "pool_create"
+        ]
+      },
+      {
+        role: ROLE_ADMIN
+        permissions: [
+          "pool_view",
+          "pool_prepare",
+          "pool_create"
+        ]
+      },
+      {
+        role: ROLE_MEMBER
+        permissions: [
+          "pool_view",
+          "pool_prepare",
+          "pool_create"
+        ]
+      },
+      {
+        role: ROLE_VIEWER
+        permissions: ["pool_view"]
+      }
+    ]
+  };
+
+  rpc ListPools(ListPoolsRequest) returns (ListPoolsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_view"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "List pools"
+      description: "Every indexed pool with its latest NAV snapshot."
+    };
+  }
+
+  rpc GetPool(GetPoolRequest) returns (GetPoolResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_view"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Get pool"
+      description: "One pool by address or room reference."
+    };
+  }
+
+  rpc GetMembership(GetMembershipRequest) returns (GetMembershipResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_view"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Get membership"
+      description: "A wallet's shares, share of the pool and queued redeems."
+    };
+  }
+
+  rpc GetPoolPerformance(GetPoolPerformanceRequest) returns (GetPoolPerformanceResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_view"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Pool performance"
+      description: "NAV per share series derived only from indexed chain events, with its verification tier."
+    };
+  }
+
+  rpc PreparePoolDeposit(PreparePoolDepositRequest) returns (PreparedTx) {
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_prepare"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Prepare a pool deposit"
+      description: "Calldata for StrategyPool.deposit, or depositWithPermit when a permit is supplied."
+    };
+  }
+
+  rpc PreparePoolRedeem(PreparePoolRedeemRequest) returns (PreparedTx) {
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_prepare"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Prepare a pool redeem"
+      description: "Calldata for StrategyPool.redeem."
+    };
+  }
+
+  rpc PrepareLeaderOrder(PrepareLeaderOrderRequest) returns (PreparedTx) {
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_prepare"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Prepare a leader order"
+      description: "Calldata for the pool's leader-only trading functions. The contract enforces onlyLeader."
+    };
+  }
+
+  // Creates a pool for the caller's room with the service's pool-creator key.
+  // The leader is the caller's linked wallet; authenticated callers only.
+  rpc CreatePool(CreatePoolRequest) returns (CreatePoolResponse) {
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_create"]
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Create a pool"
+      description: "Sends PoolFactory.createPool with the service's POOL_CREATOR_ROLE key and returns the new pool."
+    };
+  }
+}
+
+message Pool {
+  string address = 1;
+  string market_id = 2;
+  string leader = 3;
+  string room_ref = 4;
+  string nav = 5;
+  string nav_per_share = 6;
+  string total_shares = 7;
+  uint32 member_count = 8;
+  uint32 performance_fee_bps = 9;
+  uint32 min_leader_skin_bps = 10;
+  string max_tvl_quote = 11;
+  bool paused = 12;
+  uint64 as_of_block = 13;
+  string tier = 14;
+}
+
+message ListPoolsRequest {}
+
+message ListPoolsResponse {
+  repeated Pool pools = 1;
+}
+
+message GetPoolRequest {
+  // Pool address, or the room reference the pool was created with.
+  string pool = 1;
+}
+
+message GetPoolResponse {
+  Pool pool = 1;
+}
+
+message Membership {
+  string pool = 1;
+  string wallet = 2;
+  string shares = 3;
+  string share_bps = 4;
+  string value_quote = 5;
+  string queued_shares = 6;
+}
+
+message GetMembershipRequest {
+  string pool = 1;
+  string wallet = 2;
+}
+
+message GetMembershipResponse {
+  Membership membership = 1;
+}
+
+message NavPoint {
+  uint64 block = 1;
+  google.protobuf.Timestamp at = 2;
+  string nav_per_share = 3;
+  string nav = 4;
+}
+
+message GetPoolPerformanceRequest {
+  string pool = 1;
+  uint64 from_block = 2;
+  uint32 limit = 3;
+}
+
+message GetPoolPerformanceResponse {
+  repeated NavPoint series = 1;
+  string return_bps = 2;
+  string max_drawdown_bps = 3;
+  uint64 as_of_block = 4;
+  string tier = 5;
+  string formula_version = 6;
+}
+
+message Permit {
+  string deadline = 1;
+  uint32 v = 2;
+  string r = 3;
+  string s = 4;
+}
+
+message PreparePoolDepositRequest {
+  string pool = 1;
+  string assets = 2;
+  string receiver = 3;
+  Permit permit = 4;
+}
+
+message PreparePoolRedeemRequest {
+  string pool = 1;
+  string shares = 2;
+  string receiver = 3;
+}
+
+message PrepareLeaderOrderRequest {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_LIMIT = 1;
+    KIND_IOC = 2;
+    KIND_CANCEL = 3;
+    KIND_CLAIM = 4;
+    KIND_SELL_FOR_REDEEMS = 5;
+  }
+  string pool = 1;
+  Kind kind = 2;
+  bool is_bid = 3;
+  string price = 4;
+  string base_amount = 5;
+  uint64 order_id = 6;
+  uint32 max_levels = 7;
+  string hint_price = 8;
+}
+
+message CreatePoolRequest {
+  string room_ref = 1;
+  string market_id = 2;
+  uint32 performance_fee_bps = 3;
+  uint32 min_leader_skin_bps = 4;
+  string max_tvl_quote = 5;
+}
+
+message CreatePoolResponse {
+  string pool = 1;
+  string tx_hash = 2;
+}

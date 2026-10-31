@@ -1,0 +1,32 @@
+// Copyright 2023-2026 Stawi Labs
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package socialtrader.v1;
+
+option go_package = "github.com/stawilabs/socialtrader/gen/go/socialtrader/v1;socialtraderv1";
+option java_multiple_files = true;
+option java_package = "socialtraderv1";
+
+// PoolIndexed is the in-process event the indexer emits for every pool event
+// it writes (pool.event.indexed); the card poster consumes it.
+message PoolIndexed {
+  string pool = 1;
+  // deposited|redeemed|redeem_queued|redeem_cancelled|leader_order|fee_paid|paused|leader_replaced|created
+  string kind = 2;
+  // chain_id:tx_hash:log_index
+  string event_key = 3;
+  uint64 block = 4;
+}

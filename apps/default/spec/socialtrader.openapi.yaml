@@ -1,0 +1,1973 @@
+openapi: 3.1.0
+info:
+  title: SocialTrader Service
+  description: Non-custodial on-chain CLOB and group strategy pools. The service indexes pools and fills, links chat rooms to pools, and prepares calldata that wallets sign; it never holds member funds.
+  contact:
+    name: Stawi Labs
+    url: https://github.com/stawilabs/socialtrader
+    email: info@stawi.org
+  license:
+    name: Apache License
+    url: https://github.com/stawilabs/socialtrader/blob/main/LICENSE
+  version: v1.0.0
+paths:
+  /socialtrader.v1.LinkService/GetLinkedWallet:
+    get:
+      tags:
+        - socialtrader.v1.LinkService
+      summary: Get linked wallet
+      description: The wallet linked to the caller's profile, if any.
+      operationId: socialtrader.v1.LinkService.GetLinkedWallet.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetLinkedWalletRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetLinkedWalletResponse'
+    post:
+      tags:
+        - socialtrader.v1.LinkService
+      summary: Get linked wallet
+      description: The wallet linked to the caller's profile, if any.
+      operationId: socialtrader.v1.LinkService.GetLinkedWallet
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.GetLinkedWalletRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetLinkedWalletResponse'
+  /socialtrader.v1.LinkService/IssueNonce:
+    post:
+      tags:
+        - socialtrader.v1.LinkService
+      summary: Issue a SIWE nonce
+      description: Returns the full EIP-4361 message the wallet signs, bound to the caller's profile.
+      operationId: socialtrader.v1.LinkService.IssueNonce
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.IssueNonceRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.IssueNonceResponse'
+  /socialtrader.v1.LinkService/LinkWallet:
+    post:
+      tags:
+        - socialtrader.v1.LinkService
+      summary: Link a wallet
+      description: Verifies the SIWE signature and binds the wallet to the caller's profile, replacing any earlier link on either side.
+      operationId: socialtrader.v1.LinkService.LinkWallet
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.LinkWalletRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.LinkWalletResponse'
+  /socialtrader.v1.MarketService/GetBook:
+    get:
+      tags:
+        - socialtrader.v1.MarketService
+      summary: Order book
+      description: Top of book read from chain as of a block; never a cached or empty success.
+      operationId: socialtrader.v1.MarketService.GetBook.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetBookRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetBookResponse'
+    post:
+      tags:
+        - socialtrader.v1.MarketService
+      summary: Order book
+      description: Top of book read from chain as of a block; never a cached or empty success.
+      operationId: socialtrader.v1.MarketService.GetBook
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.GetBookRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetBookResponse'
+  /socialtrader.v1.MarketService/ListMarkets:
+    get:
+      tags:
+        - socialtrader.v1.MarketService
+      summary: List markets
+      description: Returns every active spot market with its token metadata and order book address.
+      operationId: socialtrader.v1.MarketService.ListMarkets.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.ListMarketsRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.ListMarketsResponse'
+    post:
+      tags:
+        - socialtrader.v1.MarketService
+      summary: List markets
+      description: Returns every active spot market with its token metadata and order book address.
+      operationId: socialtrader.v1.MarketService.ListMarkets
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.ListMarketsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.ListMarketsResponse'
+  /socialtrader.v1.PoolService/CreatePool:
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Create a pool
+      description: Sends PoolFactory.createPool with the service's POOL_CREATOR_ROLE key and returns the new pool.
+      operationId: socialtrader.v1.PoolService.CreatePool
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.CreatePoolRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.CreatePoolResponse'
+  /socialtrader.v1.PoolService/GetMembership:
+    get:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Get membership
+      description: A wallet's shares, share of the pool and queued redeems.
+      operationId: socialtrader.v1.PoolService.GetMembership.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetMembershipRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetMembershipResponse'
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Get membership
+      description: A wallet's shares, share of the pool and queued redeems.
+      operationId: socialtrader.v1.PoolService.GetMembership
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.GetMembershipRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetMembershipResponse'
+  /socialtrader.v1.PoolService/GetPool:
+    get:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Get pool
+      description: One pool by address or room reference.
+      operationId: socialtrader.v1.PoolService.GetPool.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPoolRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPoolResponse'
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Get pool
+      description: One pool by address or room reference.
+      operationId: socialtrader.v1.PoolService.GetPool
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.GetPoolRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPoolResponse'
+  /socialtrader.v1.PoolService/GetPoolPerformance:
+    get:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Pool performance
+      description: NAV per share series derived only from indexed chain events, with its verification tier.
+      operationId: socialtrader.v1.PoolService.GetPoolPerformance.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPoolPerformanceRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPoolPerformanceResponse'
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Pool performance
+      description: NAV per share series derived only from indexed chain events, with its verification tier.
+      operationId: socialtrader.v1.PoolService.GetPoolPerformance
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.GetPoolPerformanceRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPoolPerformanceResponse'
+  /socialtrader.v1.PoolService/ListPools:
+    get:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: List pools
+      description: Every indexed pool with its latest NAV snapshot.
+      operationId: socialtrader.v1.PoolService.ListPools.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.ListPoolsRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.ListPoolsResponse'
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: List pools
+      description: Every indexed pool with its latest NAV snapshot.
+      operationId: socialtrader.v1.PoolService.ListPools
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.ListPoolsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.ListPoolsResponse'
+  /socialtrader.v1.PoolService/PrepareLeaderOrder:
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Prepare a leader order
+      description: Calldata for the pool's leader-only trading functions. The contract enforces onlyLeader.
+      operationId: socialtrader.v1.PoolService.PrepareLeaderOrder
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.PrepareLeaderOrderRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.PreparedTx'
+  /socialtrader.v1.PoolService/PreparePoolDeposit:
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Prepare a pool deposit
+      description: Calldata for StrategyPool.deposit, or depositWithPermit when a permit is supplied.
+      operationId: socialtrader.v1.PoolService.PreparePoolDeposit
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.PreparePoolDepositRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.PreparedTx'
+  /socialtrader.v1.PoolService/PreparePoolRedeem:
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Prepare a pool redeem
+      description: Calldata for StrategyPool.redeem.
+      operationId: socialtrader.v1.PoolService.PreparePoolRedeem
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.PreparePoolRedeemRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.PreparedTx'
+  /socialtrader.v1.TradingService/GetPortfolio:
+    get:
+      tags:
+        - socialtrader.v1.TradingService
+      summary: Vault portfolio
+      description: Free, reserved and claimable balances of a wallet for every known token.
+      operationId: socialtrader.v1.TradingService.GetPortfolio.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPortfolioRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPortfolioResponse'
+    post:
+      tags:
+        - socialtrader.v1.TradingService
+      summary: Vault portfolio
+      description: Free, reserved and claimable balances of a wallet for every known token.
+      operationId: socialtrader.v1.TradingService.GetPortfolio
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.GetPortfolioRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetPortfolioResponse'
+  /socialtrader.v1.TradingService/GetSolvency:
+    get:
+      tags:
+        - socialtrader.v1.TradingService
+      summary: Vault solvency
+      description: Held versus owed per token as read from chain.
+      operationId: socialtrader.v1.TradingService.GetSolvency.get
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+        - name: message
+          in: query
+          description: The URL-encoded message query parameter contains the JSON or binary serialized request message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetSolvencyRequest'
+        - name: encoding
+          in: query
+          description: Define which encoding or 'Message-Codec' to use
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+          example: json
+        - name: base64
+          in: query
+          description: Specifies if the message query param is base64 encoded, which may be required for binary data
+          schema:
+            $ref: '#/components/schemas/base64'
+          example: false
+        - name: compression
+          in: query
+          description: Which compression algorithm to use for this request
+          schema:
+            $ref: '#/components/schemas/compression'
+          example: gzip
+        - name: connect
+          in: query
+          description: Define the version of the Connect protocol
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect'
+          example: v1
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetSolvencyResponse'
+    post:
+      tags:
+        - socialtrader.v1.TradingService
+      summary: Vault solvency
+      description: Held versus owed per token as read from chain.
+      operationId: socialtrader.v1.TradingService.GetSolvency
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.GetSolvencyRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.GetSolvencyResponse'
+  /socialtrader.v1.TradingService/PrepareTx:
+    post:
+      tags:
+        - socialtrader.v1.TradingService
+      summary: Prepare a transaction
+      description: Builds unsigned calldata for a trading intent. The wallet signs and sends it; the service never holds a key.
+      operationId: socialtrader.v1.TradingService.PrepareTx
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.PrepareTxRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.PreparedTx'
+components:
+  schemas:
+    base64:
+      type: boolean
+      examples:
+        - false
+      title: base64
+      description: Specifies if the message query param is base64 encoded, which may be required for binary data
+    compression:
+      examples:
+        - gzip
+      title: compression
+      enum:
+        - identity
+        - gzip
+        - br
+      description: Which compression algorithm to use for this request
+    connect:
+      examples:
+        - v1
+      title: connect
+      enum:
+        - v1
+      description: Define the version of the Connect protocol
+    connect-protocol-version:
+      type: number
+      examples:
+        - 1
+      title: Connect-Protocol-Version
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      examples:
+        - 1000
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English. Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details] field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.'
+        value:
+          type: string
+          format: byte
+          description: The Protobuf message, serialized as bytes and base64-encoded. The specific message type is identified by the `type` field.
+        debug:
+          type: object
+          title: Debug
+          additionalProperties: true
+          description: Deserialized error detail payload. The 'type' field indicates the schema. This field is for easier debugging and should not be relied upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message, with an additional debug field for ConnectRPC error details.
+    encoding:
+      examples:
+        - json
+      title: encoding
+      enum:
+        - proto
+        - json
+      description: Define which encoding or 'Message-Codec' to use
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    socialtrader.v1.Balance:
+      type: object
+      properties:
+        token:
+          type: string
+          title: token
+        symbol:
+          type: string
+          title: symbol
+        free:
+          type: string
+          title: free
+        reserved:
+          type: string
+          title: reserved
+        claimable:
+          type: string
+          title: claimable
+      title: Balance
+      additionalProperties: false
+    socialtrader.v1.BookLevel:
+      type: object
+      properties:
+        price:
+          type: string
+          title: price
+        size:
+          type: string
+          title: size
+      title: BookLevel
+      additionalProperties: false
+    socialtrader.v1.CreatePoolRequest:
+      type: object
+      properties:
+        roomRef:
+          type: string
+          title: room_ref
+        marketId:
+          type: string
+          title: market_id
+        performanceFeeBps:
+          type: integer
+          title: performance_fee_bps
+        minLeaderSkinBps:
+          type: integer
+          title: min_leader_skin_bps
+        maxTvlQuote:
+          type: string
+          title: max_tvl_quote
+      title: CreatePoolRequest
+      additionalProperties: false
+    socialtrader.v1.CreatePoolResponse:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        txHash:
+          type: string
+          title: tx_hash
+      title: CreatePoolResponse
+      additionalProperties: false
+    socialtrader.v1.GetBookRequest:
+      type: object
+      properties:
+        marketId:
+          type: string
+          title: market_id
+        depth:
+          type: integer
+          title: depth
+      title: GetBookRequest
+      additionalProperties: false
+    socialtrader.v1.GetBookResponse:
+      type: object
+      properties:
+        bids:
+          type: array
+          items:
+            $ref: '#/components/schemas/socialtrader.v1.BookLevel'
+          title: bids
+        asks:
+          type: array
+          items:
+            $ref: '#/components/schemas/socialtrader.v1.BookLevel'
+          title: asks
+        lastTradePrice:
+          type: string
+          title: last_trade_price
+        bestBid:
+          type: string
+          title: best_bid
+        bestAsk:
+          type: string
+          title: best_ask
+        asOfBlock:
+          type: string
+          title: as_of_block
+          format: int64
+      title: GetBookResponse
+      additionalProperties: false
+    socialtrader.v1.GetLinkedWalletRequest:
+      type: object
+      title: GetLinkedWalletRequest
+      additionalProperties: false
+    socialtrader.v1.GetLinkedWalletResponse:
+      type: object
+      properties:
+        wallet:
+          type: string
+          title: wallet
+        linkedAt:
+          allOf:
+            - $ref: '#/components/schemas/google.protobuf.Timestamp'
+          title: linked_at
+      title: GetLinkedWalletResponse
+      additionalProperties: false
+    socialtrader.v1.GetMembershipRequest:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        wallet:
+          type: string
+          title: wallet
+      title: GetMembershipRequest
+      additionalProperties: false
+    socialtrader.v1.GetMembershipResponse:
+      type: object
+      properties:
+        membership:
+          allOf:
+            - $ref: '#/components/schemas/socialtrader.v1.Membership'
+          title: membership
+      title: GetMembershipResponse
+      additionalProperties: false
+    socialtrader.v1.GetPoolPerformanceRequest:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        fromBlock:
+          type: string
+          title: from_block
+          format: int64
+        limit:
+          type: integer
+          title: limit
+      title: GetPoolPerformanceRequest
+      additionalProperties: false
+    socialtrader.v1.GetPoolPerformanceResponse:
+      type: object
+      properties:
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/socialtrader.v1.NavPoint'
+          title: series
+        returnBps:
+          type: string
+          title: return_bps
+        maxDrawdownBps:
+          type: string
+          title: max_drawdown_bps
+        asOfBlock:
+          type: string
+          title: as_of_block
+          format: int64
+        tier:
+          type: string
+          title: tier
+        formulaVersion:
+          type: string
+          title: formula_version
+      title: GetPoolPerformanceResponse
+      additionalProperties: false
+    socialtrader.v1.GetPoolRequest:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+          description: Pool address, or the room reference the pool was created with.
+      title: GetPoolRequest
+      additionalProperties: false
+    socialtrader.v1.GetPoolResponse:
+      type: object
+      properties:
+        pool:
+          allOf:
+            - $ref: '#/components/schemas/socialtrader.v1.Pool'
+          title: pool
+      title: GetPoolResponse
+      additionalProperties: false
+    socialtrader.v1.GetPortfolioRequest:
+      type: object
+      properties:
+        wallet:
+          type: string
+          title: wallet
+      title: GetPortfolioRequest
+      additionalProperties: false
+    socialtrader.v1.GetPortfolioResponse:
+      type: object
+      properties:
+        wallet:
+          type: string
+          title: wallet
+        balances:
+          type: array
+          items:
+            $ref: '#/components/schemas/socialtrader.v1.Balance'
+          title: balances
+      title: GetPortfolioResponse
+      additionalProperties: false
+    socialtrader.v1.GetSolvencyRequest:
+      type: object
+      title: GetSolvencyRequest
+      additionalProperties: false
+    socialtrader.v1.GetSolvencyResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          title: ok
+        tokens:
+          type: array
+          items:
+            $ref: '#/components/schemas/socialtrader.v1.SolvencyReport'
+          title: tokens
+      title: GetSolvencyResponse
+      additionalProperties: false
+    socialtrader.v1.IssueNonceRequest:
+      type: object
+      title: IssueNonceRequest
+      additionalProperties: false
+    socialtrader.v1.IssueNonceResponse:
+      type: object
+      properties:
+        nonce:
+          type: string
+          title: nonce
+        expiresAt:
+          allOf:
+            - $ref: '#/components/schemas/google.protobuf.Timestamp'
+          title: expires_at
+        message:
+          type: string
+          title: message
+          description: Full SIWE text to sign.
+      title: IssueNonceResponse
+      additionalProperties: false
+    socialtrader.v1.LinkWalletRequest:
+      type: object
+      properties:
+        wallet:
+          type: string
+          title: wallet
+        signature:
+          type: string
+          title: signature
+      title: LinkWalletRequest
+      additionalProperties: false
+    socialtrader.v1.LinkWalletResponse:
+      type: object
+      properties:
+        profileId:
+          type: string
+          title: profile_id
+        wallet:
+          type: string
+          title: wallet
+        linkedAt:
+          allOf:
+            - $ref: '#/components/schemas/google.protobuf.Timestamp'
+          title: linked_at
+      title: LinkWalletResponse
+      additionalProperties: false
+    socialtrader.v1.ListMarketsRequest:
+      type: object
+      title: ListMarketsRequest
+      additionalProperties: false
+    socialtrader.v1.ListMarketsResponse:
+      type: object
+      properties:
+        markets:
+          type: array
+          items:
+            $ref: '#/components/schemas/socialtrader.v1.Market'
+          title: markets
+      title: ListMarketsResponse
+      additionalProperties: false
+    socialtrader.v1.ListPoolsRequest:
+      type: object
+      title: ListPoolsRequest
+      additionalProperties: false
+    socialtrader.v1.ListPoolsResponse:
+      type: object
+      properties:
+        pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/socialtrader.v1.Pool'
+          title: pools
+      title: ListPoolsResponse
+      additionalProperties: false
+    socialtrader.v1.Market:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        symbol:
+          type: string
+          title: symbol
+        marketId:
+          type: string
+          title: market_id
+        base:
+          type: string
+          title: base
+        quote:
+          type: string
+          title: quote
+        orderBook:
+          type: string
+          title: order_book
+        baseSymbol:
+          type: string
+          title: base_symbol
+        quoteSymbol:
+          type: string
+          title: quote_symbol
+        baseDecimals:
+          type: integer
+          title: base_decimals
+        quoteDecimals:
+          type: integer
+          title: quote_decimals
+        lotSize:
+          type: string
+          title: lot_size
+        minNotional:
+          type: string
+          title: min_notional
+        takerFeeBps:
+          type: integer
+          title: taker_fee_bps
+        active:
+          type: boolean
+          title: active
+      title: Market
+      additionalProperties: false
+    socialtrader.v1.Membership:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        wallet:
+          type: string
+          title: wallet
+        shares:
+          type: string
+          title: shares
+        shareBps:
+          type: string
+          title: share_bps
+        valueQuote:
+          type: string
+          title: value_quote
+        queuedShares:
+          type: string
+          title: queued_shares
+      title: Membership
+      additionalProperties: false
+    socialtrader.v1.NavPoint:
+      type: object
+      properties:
+        block:
+          type: string
+          title: block
+          format: int64
+        at:
+          allOf:
+            - $ref: '#/components/schemas/google.protobuf.Timestamp'
+          title: at
+        navPerShare:
+          type: string
+          title: nav_per_share
+        nav:
+          type: string
+          title: nav
+      title: NavPoint
+      additionalProperties: false
+    socialtrader.v1.Permit:
+      type: object
+      properties:
+        deadline:
+          type: string
+          title: deadline
+        v:
+          type: integer
+          title: v
+        r:
+          type: string
+          title: r
+        s:
+          type: string
+          title: s
+      title: Permit
+      additionalProperties: false
+    socialtrader.v1.Pool:
+      type: object
+      properties:
+        address:
+          type: string
+          title: address
+        marketId:
+          type: string
+          title: market_id
+        leader:
+          type: string
+          title: leader
+        roomRef:
+          type: string
+          title: room_ref
+        nav:
+          type: string
+          title: nav
+        navPerShare:
+          type: string
+          title: nav_per_share
+        totalShares:
+          type: string
+          title: total_shares
+        memberCount:
+          type: integer
+          title: member_count
+        performanceFeeBps:
+          type: integer
+          title: performance_fee_bps
+        minLeaderSkinBps:
+          type: integer
+          title: min_leader_skin_bps
+        maxTvlQuote:
+          type: string
+          title: max_tvl_quote
+        paused:
+          type: boolean
+          title: paused
+        asOfBlock:
+          type: string
+          title: as_of_block
+          format: int64
+        tier:
+          type: string
+          title: tier
+      title: Pool
+      additionalProperties: false
+    socialtrader.v1.PoolIndexed:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        kind:
+          type: string
+          title: kind
+          description: deposited|redeemed|redeem_queued|redeem_cancelled|leader_order|fee_paid|paused|leader_replaced|created
+        eventKey:
+          type: string
+          title: event_key
+          description: chain_id:tx_hash:log_index
+        block:
+          type: string
+          title: block
+          format: int64
+      title: PoolIndexed
+      additionalProperties: false
+      description: |-
+        PoolIndexed is the in-process event the indexer emits for every pool event
+         it writes (pool.event.indexed); the card poster consumes it.
+    socialtrader.v1.PrepareLeaderOrderRequest:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        kind:
+          allOf:
+            - $ref: '#/components/schemas/socialtrader.v1.PrepareLeaderOrderRequest.Kind'
+          title: kind
+        isBid:
+          type: boolean
+          title: is_bid
+        price:
+          type: string
+          title: price
+        baseAmount:
+          type: string
+          title: base_amount
+        orderId:
+          type: string
+          title: order_id
+          format: int64
+        maxLevels:
+          type: integer
+          title: max_levels
+        hintPrice:
+          type: string
+          title: hint_price
+      title: PrepareLeaderOrderRequest
+      additionalProperties: false
+    socialtrader.v1.PrepareLeaderOrderRequest.Kind:
+      type: string
+      title: Kind
+      enum:
+        - KIND_UNSPECIFIED
+        - KIND_LIMIT
+        - KIND_IOC
+        - KIND_CANCEL
+        - KIND_CLAIM
+        - KIND_SELL_FOR_REDEEMS
+    socialtrader.v1.PreparePoolDepositRequest:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        assets:
+          type: string
+          title: assets
+        receiver:
+          type: string
+          title: receiver
+        permit:
+          allOf:
+            - $ref: '#/components/schemas/socialtrader.v1.Permit'
+          title: permit
+      title: PreparePoolDepositRequest
+      additionalProperties: false
+    socialtrader.v1.PreparePoolRedeemRequest:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        shares:
+          type: string
+          title: shares
+        receiver:
+          type: string
+          title: receiver
+      title: PreparePoolRedeemRequest
+      additionalProperties: false
+    socialtrader.v1.PrepareTxRequest:
+      type: object
+      properties:
+        intent:
+          type: string
+          title: intent
+          description: approve|deposit|withdraw|claim_to_free|place_limit|place_ioc|cancel|mint
+        params:
+          type: object
+          title: params
+          additionalProperties:
+            type: string
+            title: value
+      title: PrepareTxRequest
+      additionalProperties: false
+    socialtrader.v1.PreparedTx:
+      type: object
+      properties:
+        to:
+          type: string
+          title: to
+        data:
+          type: string
+          title: data
+        value:
+          type: string
+          title: value
+        chainId:
+          type: string
+          title: chain_id
+          format: int64
+        description:
+          type: string
+          title: description
+      title: PreparedTx
+      additionalProperties: false
+      description: PreparedTx is unsigned calldata for a wallet to sign (non-custodial).
+    socialtrader.v1.SolvencyReport:
+      type: object
+      properties:
+        token:
+          type: string
+          title: token
+        held:
+          type: string
+          title: held
+        userLiability:
+          type: string
+          title: user_liability
+        protocolFees:
+          type: string
+          title: protocol_fees
+        totalOwed:
+          type: string
+          title: total_owed
+        ok:
+          type: boolean
+          title: ok
+        divergence:
+          type: string
+          title: divergence
+      title: SolvencyReport
+      additionalProperties: false
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security: []
+tags:
+  - name: socialtrader.v1.LinkService
+    description: |-
+      LinkService binds a wallet to the caller's profile with a Sign-In with
+       Ethereum (EIP-4361) signature over a server nonce. Authenticated only: the
+       profile comes from the caller's claims.
+  - name: socialtrader.v1.MarketService
+    description: MarketService lists the spot markets and reads their order books.
+  - name: socialtrader.v1.TradingService
+    description: |-
+      TradingService prepares vault and order calldata for a wallet to sign and
+       reads a wallet's vault portfolio. The wallet signature is the authority, so
+       prepare calls are reachable anonymously.
+  - name: socialtrader.v1.PoolService
+    description: |-
+      PoolService reads indexed strategy pools and prepares the calldata that
+       members and leaders sign. Reads and prepares are public: the wallet
+       signature is the authority. CreatePool is the one write the service
+       performs itself, with its pool-creator key, for an authenticated caller.
