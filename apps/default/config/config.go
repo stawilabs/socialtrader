@@ -4,7 +4,8 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pitabwire/frame/v3/config"
@@ -114,31 +115,28 @@ func validatePositiveInt(value int, name string) error {
 	return fmt.Errorf("%s must be > 0", name)
 }
 
-// validateQueueURI checks that a queue URI has a valid scheme.
+// queueSchemes are the queue transports the service accepts.
+var queueSchemes = []string{"mem", "redis", "amqp", "nats", "kafka", "gcppubsub"}
+
+// schemePattern is what an error may echo of a URI: a well-formed scheme and
+// nothing else, so a value carrying credentials never reaches a log.
+var schemePattern = regexp.MustCompile(`^[a-z][a-z0-9+.-]*$`)
+
+// validateQueueURI checks that a queue URI has a supported scheme. The error
+// names the field and the scheme only; host, userinfo, path and query are
+// never reported.
 func validateQueueURI(uri, name string) error {
 	if uri == "" {
 		return fmt.Errorf("%s cannot be empty", name)
 	}
-
-	validSchemes := []string{"mem://", "redis://", "amqp://", "nats://", "kafka://", "gcppubsub://"}
-	for _, scheme := range validSchemes {
-		if strings.HasPrefix(uri, scheme) {
-			return nil
-		}
+	scheme, _, found := strings.Cut(uri, "://")
+	scheme = strings.ToLower(scheme)
+	if found && slices.Contains(queueSchemes, scheme) {
+		return nil
 	}
-
-	return fmt.Errorf("%s has invalid scheme (must be one of: %s): %s",
-		name, strings.Join(validSchemes, ", "), redactURI(uri))
-}
-
-// redactURI returns the URI with any userinfo password masked, so a queue URI
-// carrying credentials never reaches an error message or a log. An unparsable
-// value is reported by its scheme alone.
-func redactURI(uri string) string {
-	u, err := url.Parse(uri)
-	if err != nil {
-		scheme, _, _ := strings.Cut(uri, "://")
-		return scheme + "://<unparsable>"
+	if !found || !schemePattern.MatchString(scheme) {
+		scheme = "<invalid>"
 	}
-	return u.Redacted()
+	return fmt.Errorf("%s has unsupported scheme %q; must be one of %s",
+		name, scheme, strings.Join(queueSchemes, ", "))
 }

@@ -1,0 +1,113 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/datastore/pool"
+	"github.com/pitabwire/frame/v3/workerpool"
+	"gorm.io/gorm"
+
+	"github.com/stawilabs/socialtrader/apps/default/service/models"
+)
+
+// WalletLinkRepository binds profiles to wallets, one to one.
+type WalletLinkRepository interface {
+	datastore.BaseRepository[*models.WalletLink]
+	GetByProfile(ctx context.Context, profileID string) (*models.WalletLink, error)
+	GetByWallet(ctx context.Context, wallet string) (*models.WalletLink, error)
+	// Link binds the wallet to the profile, replacing any existing link of
+	// either the profile or the wallet.
+	Link(ctx context.Context, profileID, wallet string) (*models.WalletLink, error)
+}
+
+type walletLinkRepository struct {
+	datastore.BaseRepository[*models.WalletLink]
+}
+
+// NewWalletLinkRepository creates a wallet link repository.
+func NewWalletLinkRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) WalletLinkRepository {
+	return &walletLinkRepository{
+		BaseRepository: datastore.NewBaseRepository[*models.WalletLink](
+			ctx, dbPool, workMan, func() *models.WalletLink { return &models.WalletLink{} },
+		),
+	}
+}
+
+func (r *walletLinkRepository) GetByProfile(ctx context.Context, profileID string) (*models.WalletLink, error) {
+	var row models.WalletLink
+	err := r.Pool().DB(ctx, true).Where("profile_id = ?", profileID).First(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *walletLinkRepository) GetByWallet(ctx context.Context, wallet string) (*models.WalletLink, error) {
+	var row models.WalletLink
+	err := r.Pool().DB(ctx, true).Where("wallet_lower = ?", lowerAddr(wallet)).First(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *walletLinkRepository) Link(ctx context.Context, profileID, wallet string) (*models.WalletLink, error) {
+	row := &models.WalletLink{
+		ProfileID:   profileID,
+		Wallet:      checksumAddr(wallet),
+		WalletLower: lowerAddr(wallet),
+		LinkedAt:    time.Now().UTC(),
+	}
+	row.GenID(ctx)
+	err := r.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		// Both sides are unique, so the earlier links of this profile and of
+		// this wallet go first; a hard delete keeps the unique indexes free.
+		if err := tx.Unscoped().Where("profile_id = ? OR wallet_lower = ?", profileID, row.WalletLower).
+			Delete(&models.WalletLink{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(row).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// LinkNonceRepository issues and consumes SIWE nonces.
+type LinkNonceRepository interface {
+	datastore.BaseRepository[*models.LinkNonce]
+	// Consume marks the nonce used if it belongs to the profile, is unused and
+	// unexpired, and returns it; nil when it cannot be consumed.
+	Consume(ctx context.Context, nonce, profileID string) (*models.LinkNonce, error)
+}
+
+type linkNonceRepository struct {
+	datastore.BaseRepository[*models.LinkNonce]
+}
+
+// NewLinkNonceRepository creates a link nonce repository.
+func NewLinkNonceRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) LinkNonceRepository {
+	return &linkNonceRepository{
+		BaseRepository: datastore.NewBaseRepository[*models.LinkNonce](
+			ctx, dbPool, workMan, func() *models.LinkNonce { return &models.LinkNonce{} },
+		),
+	}
+}
+
+func (r *linkNonceRepository) Consume(ctx context.Context, nonce, profileID string) (*models.LinkNonce, error) {
+	var rows []models.LinkNonce
+	// One UPDATE … RETURNING so two concurrent consumers cannot both win.
+	err := r.Pool().DB(ctx, false).Raw(`UPDATE link_nonces SET used = true, modified_at = ?
+		WHERE nonce = ? AND profile_id = ? AND used = false AND expires_at > ? AND deleted_at IS NULL
+		RETURNING *`, time.Now(), nonce, profileID, time.Now()).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil //nolint:nilnil // nil means the nonce could not be consumed; the caller checks it
+	}
+	return &rows[0], nil
+}

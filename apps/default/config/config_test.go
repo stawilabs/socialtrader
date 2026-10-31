@@ -70,14 +70,34 @@ func TestConfig_ValidateRejectsNonPositiveIntervals(t *testing.T) {
 }
 
 func TestConfig_ValidateNeverEchoesQueueCredentials(t *testing.T) {
+	tests := []struct {
+		name string
+		uri  string
+	}{
+		{"unsupported scheme with credentials", "ftp://user:s3cret@queue.internal:21/chat?x=1"},
+		{"malformed scheme", "redis:/user:s3cret@host:6379/0?x=1"},
+		{"no scheme", "user:s3cret@host:6379/0?x=1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := frconfig.FromEnv[config.SocialTraderConfig]()
+			require.NoError(t, err)
+			cfg.QueueChatRoomEventsURI = tc.uri
+
+			err = cfg.Validate()
+			require.Error(t, err)
+			msg := err.Error()
+			require.Contains(t, msg, "QueueChatRoomEventsURI")
+			for _, secret := range []string{"user", "s3cret", "queue.internal", "host", "6379", "x=1", "/chat", "/0"} {
+				require.NotContains(t, msg, secret, "error must not echo userinfo, host, path or query")
+			}
+		})
+	}
+}
+
+func TestConfig_ValidateAcceptsSupportedSchemeWithCredentials(t *testing.T) {
 	cfg, err := frconfig.FromEnv[config.SocialTraderConfig]()
 	require.NoError(t, err)
-
-	cfg.QueueChatRoomEventsURI = "ftp://user:s3cret@queue.internal:21/chat"
-
-	err = cfg.Validate()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "QueueChatRoomEventsURI")
-	require.NotContains(t, err.Error(), "s3cret", "credentials must never reach logs")
-	require.NotContains(t, err.Error(), cfg.QueueChatRoomEventsURI)
+	cfg.QueueChatRoomEventsURI = "redis://user:secret@host:6379/0?x=1"
+	require.NoError(t, cfg.Validate())
 }

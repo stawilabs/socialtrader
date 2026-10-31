@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"github.com/pitabwire/frame/v3/datastore"
+
+	"github.com/stawilabs/socialtrader/apps/default/service/models"
 )
 
 // Migrate applies the SQL migrations under migrationPath and auto-migrates
@@ -19,11 +21,15 @@ func Migrate(ctx context.Context, dbManager datastore.Manager, migrationPath str
 		ctx,
 		pool,
 		migrationPath,
-		models()...,
+		&models.Market{},
+		&models.Pool{},
+		&models.PoolMembership{},
+		&models.PoolEvent{},
+		&models.NavSnapshot{},
+		&models.Fill{},
+		&models.IndexCursor{},
+		&models.WalletLink{},
+		&models.LinkNonce{},
+		&models.ChatFact{},
 	)
-}
-
-// models lists every model the datastore manages; Task 3 fills it in.
-func models() []any {
-	return nil
 }
