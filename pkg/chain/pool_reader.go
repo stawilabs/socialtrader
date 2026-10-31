@@ -85,6 +85,25 @@ func (r *PoolReader) Shares(
 	return shares, queued, nil
 }
 
+// PreviewRedeem reads what redeeming shares would pay now and the fee taken.
+func (r *PoolReader) PreviewRedeem(
+	ctx context.Context, pool common.Address, shares, block *big.Int,
+) (assets, fee *big.Int, err error) {
+	out, err := r.view(ctx, pool, block, "previewRedeem", shares)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(out) < 2 {
+		return nil, nil, fmt.Errorf("previewRedeem: unexpected output")
+	}
+	assets, _ = out[0].(*big.Int)
+	fee, _ = out[1].(*big.Int)
+	if assets == nil || fee == nil {
+		return nil, nil, fmt.Errorf("previewRedeem: unexpected output types")
+	}
+	return assets, fee, nil
+}
+
 func (r *PoolReader) bigInt(
 	ctx context.Context, pool common.Address, block *big.Int, method string, args ...any,
 ) (*big.Int, error) {

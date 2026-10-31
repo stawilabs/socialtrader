@@ -1701,6 +1701,15 @@ components:
         queuedShares:
           type: string
           title: queued_shares
+        previewAssets:
+          type: string
+          title: preview_assets
+          description: |-
+            What redeeming the full share balance would pay now, from
+             StrategyPool.previewRedeem at the latest block; empty when shares == 0.
+        previewFee:
+          type: string
+          title: preview_fee
       title: Membership
       additionalProperties: false
     socialtrader.v1.NavPoint:
@@ -1851,6 +1860,7 @@ components:
         - KIND_CANCEL
         - KIND_CLAIM
         - KIND_SELL_FOR_REDEEMS
+        - KIND_SETTLE_QUEUE
     socialtrader.v1.PreparePoolDepositRequest:
       type: object
       properties:

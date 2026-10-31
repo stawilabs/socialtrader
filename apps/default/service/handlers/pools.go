@@ -64,6 +64,7 @@ func (s *PoolsServer) GetMembership(
 	return &socialtraderv1.GetMembershipResponse{Membership: &socialtraderv1.Membership{
 		Pool: m.Pool, Wallet: m.Wallet, Shares: m.Shares, ShareBps: m.ShareBps,
 		ValueQuote: m.ValueQuote, QueuedShares: m.QueuedShares,
+		PreviewAssets: m.PreviewAssets, PreviewFee: m.PreviewFee,
 	}}, nil
 }
 
@@ -162,6 +163,7 @@ var leaderOrderKinds = map[socialtraderv1.PrepareLeaderOrderRequest_Kind]chain.L
 	socialtraderv1.PrepareLeaderOrderRequest_KIND_CANCEL:           chain.LeaderOrderCancel,
 	socialtraderv1.PrepareLeaderOrderRequest_KIND_CLAIM:            chain.LeaderOrderClaim,
 	socialtraderv1.PrepareLeaderOrderRequest_KIND_SELL_FOR_REDEEMS: chain.LeaderOrderSellForRedeems,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_SETTLE_QUEUE:     chain.LeaderOrderSettleQueue,
 }
 
 func poolToAPI(v business.PoolView) *socialtraderv1.Pool {

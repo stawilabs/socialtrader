@@ -191,6 +191,14 @@ func (f *fakeChain) CallContract(_ context.Context, call ethereum.CallMsg, block
 		return method.Outputs.Pack(st.skinBps)
 	case "marketId":
 		return method.Outputs.Pack(st.marketID)
+	case "previewRedeem":
+		// Scripted 1:1 payout with a 1% fee so tests can assert exact figures.
+		args, uerr := method.Inputs.Unpack(call.Data[4:])
+		if uerr != nil {
+			return nil, uerr
+		}
+		shares, _ := args[0].(*big.Int)
+		return method.Outputs.Pack(new(big.Int).Set(shares), new(big.Int).Div(shares, big.NewInt(100)))
 	case "shares", "queuedShares":
 		args, uerr := method.Inputs.Unpack(call.Data[4:])
 		if uerr != nil {

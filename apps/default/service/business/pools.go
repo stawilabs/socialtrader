@@ -52,6 +52,10 @@ type MembershipView struct {
 	ShareBps     string
 	ValueQuote   string
 	QueuedShares string
+	// PreviewAssets and PreviewFee are StrategyPool.previewRedeem for the full
+	// share balance at the latest block; empty without shares or a reader.
+	PreviewAssets string
+	PreviewFee    string
 }
 
 // Performance is a pool's NAV series with the derived return and drawdown.
@@ -73,7 +77,11 @@ type PoolService struct {
 	reorgDepth uint64
 	creator    chain.PoolCreator
 	chat       chat.Poster
+	reader     *chain.PoolReader
 }
+
+// SetPoolReader enables live previewRedeem figures in Membership.
+func (s *PoolService) SetPoolReader(r *chain.PoolReader) { s.reader = r }
 
 // NewPoolService creates the pool service. head may be nil (everything is
 // then indexed, never finalized).
@@ -137,12 +145,20 @@ func (s *PoolService) Membership(ctx context.Context, ref, wallet string) (Membe
 	if err != nil {
 		return MembershipView{}, err
 	}
+	shares := bigOrZero(m.Shares)
 	if nav != nil {
-		shares, total, navTotal := bigOrZero(m.Shares), bigOrZero(nav.TotalShares), bigOrZero(nav.Nav)
+		total, navTotal := bigOrZero(nav.TotalShares), bigOrZero(nav.Nav)
 		if total.Sign() > 0 {
 			view.ShareBps = new(big.Int).Div(new(big.Int).Mul(shares, big.NewInt(bpsScale)), total).String()
 			view.ValueQuote = new(big.Int).Div(new(big.Int).Mul(shares, navTotal), total).String()
 		}
+	}
+	if s.reader != nil && shares.Sign() > 0 {
+		assets, fee, perr := s.reader.PreviewRedeem(ctx, common.HexToAddress(pool.Address), shares, nil)
+		if perr != nil {
+			return MembershipView{}, fmt.Errorf("%w: preview redeem: %w", ErrChainUnavailable, perr)
+		}
+		view.PreviewAssets, view.PreviewFee = assets.String(), fee.String()
 	}
 	return view, nil
 }
@@ -246,7 +262,7 @@ func (s *PoolService) PrepareLeaderOrder(
 	if err != nil {
 		return chain.PreparedTx{}, err
 	}
-	if profileID := security.ClaimsFromContext(ctx).GetProfileID(); profileID != "" {
+	if profileID := security.ClaimsFromContext(ctx).GetProfileID(); profileID != "" && !kind.IsPermissionless() {
 		link, lerr := s.repos.Links.GetByProfile(ctx, profileID)
 		if lerr != nil && !data.ErrorIsNoRows(lerr) {
 			return chain.PreparedTx{}, fmt.Errorf("load wallet link: %w", lerr)

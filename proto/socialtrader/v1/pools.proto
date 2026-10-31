@@ -202,6 +202,10 @@ message Membership {
   string share_bps = 4;
   string value_quote = 5;
   string queued_shares = 6;
+  // What redeeming the full share balance would pay now, from
+  // StrategyPool.previewRedeem at the latest block; empty when shares == 0.
+  string preview_assets = 7;
+  string preview_fee = 8;
 }
 
 message GetMembershipRequest {
@@ -263,6 +267,8 @@ message PrepareLeaderOrderRequest {
     KIND_CANCEL = 3;
     KIND_CLAIM = 4;
     KIND_SELL_FOR_REDEEMS = 5;
+    // settleQueue(maxItems) is permissionless; max_levels carries maxItems.
+    KIND_SETTLE_QUEUE = 6;
   }
   string pool = 1;
   Kind kind = 2;

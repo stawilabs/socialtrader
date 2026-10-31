@@ -27,10 +27,21 @@ const (
 	LeaderOrderCancel         LeaderOrderKind = "cancel"
 	LeaderOrderClaim          LeaderOrderKind = "claim"
 	LeaderOrderSellForRedeems LeaderOrderKind = "sell_for_redeems"
+	// LeaderOrderSettleQueue is settleQueue(maxItems): permissionless, so anyone
+	// may prepare it; MaxLevels carries maxItems.
+	LeaderOrderSettleQueue LeaderOrderKind = "settle_queue"
 )
 
-// defaultMaxLevels bounds the fills one IOC may take when the caller sets none.
-const defaultMaxLevels = 5
+const (
+	// defaultMaxLevels bounds the fills one IOC may take when the caller sets none.
+	defaultMaxLevels = 5
+	// defaultSettleItems bounds the queued redeems one settleQueue pays when unset.
+	defaultSettleItems = 10
+)
+
+// IsPermissionless reports whether the kind may be sent by anyone, not only
+// the leader.
+func (k LeaderOrderKind) IsPermissionless() bool { return k == LeaderOrderSettleQueue }
 
 // LeaderOrderArgs are the arguments of a leader order; unused fields are ignored.
 type LeaderOrderArgs struct {
@@ -129,6 +140,13 @@ func (p *Preparer) PoolLeaderOrder(pool string, kind LeaderOrderKind, args Leade
 		data, desc, err = p.leaderClaim(args)
 	case LeaderOrderSellForRedeems:
 		data, desc, err = p.leaderSell(args)
+	case LeaderOrderSettleQueue:
+		items := uint64(args.MaxLevels)
+		if items == 0 {
+			items = defaultSettleItems
+		}
+		data, err = strategyPoolABI.Pack("settleQueue", new(big.Int).SetUint64(items))
+		desc = "Settle queued redeems"
 	default:
 		return PreparedTx{}, fmt.Errorf("unknown leader order kind %q", kind)
 	}

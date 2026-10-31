@@ -10,6 +10,7 @@ import (
 	socialtraderv1 "buf.build/gen/go/stawi/socialtrader/protocolbuffers/go/socialtrader/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/pitabwire/frame/v3/frametests/definition"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -102,5 +103,12 @@ func (s *PoolsHandlerTestSuite) TestPoolsHandler_GetMembership() {
 		_, err = cli.PrepareLeaderOrder(ctx, &socialtraderv1.PrepareLeaderOrderRequest{Pool: poolAddr,
 			Kind: socialtraderv1.PrepareLeaderOrderRequest_KIND_UNSPECIFIED})
 		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+
+		settle, err := cli.PrepareLeaderOrder(ctx, &socialtraderv1.PrepareLeaderOrderRequest{Pool: poolAddr,
+			Kind: socialtraderv1.PrepareLeaderOrderRequest_KIND_SETTLE_QUEUE, MaxLevels: 2})
+		require.NoError(t, err)
+		require.Equal(t, poolAddr, settle.GetTo())
+		require.Equal(t, "0x"+common.Bytes2Hex(chain.StrategyPoolABI().Methods["settleQueue"].ID), settle.GetData()[:10])
+		require.Empty(t, res.GetMembership().GetPreviewAssets(), "no pool reader wired in this handler test")
 	})
 }

@@ -91,11 +91,19 @@ func newPoolFixture(
 	preparer, err := chain.NewPreparer(testAddrs())
 	require.NoError(t, err)
 	hs := &fakeBook{}
+	fc := newFakeChain(20)
+	fc.pools[poolAddr] = &poolState{
+		nav: big.NewInt(2_000_000), navPerShare: big.NewInt(1_000_000_000_000_000_000),
+		totalShares: big.NewInt(2_000_000), maxTvl: big.NewInt(1_000_000), leader: leaderAddr,
+		feeBps: 1000, skinBps: 500, marketID: marketHash,
+		shares: map[common.Address]map[uint64]*big.Int{}, queued: map[common.Address]map[uint64]*big.Int{},
+	}
 	market := sUSDC()
 	market.MarketID = marketHash.Hex()
 	catalog := &fakeCatalog{markets: map[string]*models.Market{"S_USDC": market}}
-	return &poolFixture{ctx: ctx, repos: repos, head: hs,
-		svc: business.NewPoolService(repos, catalog, preparer, hs, 10)}
+	svc := business.NewPoolService(repos, catalog, preparer, hs, 10)
+	svc.SetPoolReader(chain.NewPoolReader(fc))
+	return &poolFixture{ctx: ctx, repos: repos, head: hs, svc: svc}
 }
 
 func (f *poolFixture) seedPool(t *testing.T, navBlocks ...uint64) *models.Pool {
@@ -161,9 +169,14 @@ func (s *PoolServiceTestSuite) TestPools_ListAndMembership() {
 		require.Equal(t, "500000", m.ValueQuote, "shares * nav / totalShares")
 		require.Equal(t, "1000", m.QueuedShares)
 
+		require.Equal(t, "500000", m.PreviewAssets, "previewRedeem of the full balance (fake: 1:1)")
+		require.Equal(t, "5000", m.PreviewFee, "fake fee: 1%")
+
 		none, err := f.svc.Membership(f.ctx, poolAddr.Hex(), leaderAddr.Hex())
 		require.NoError(t, err)
 		require.Equal(t, "0", none.Shares, "a wallet without shares is an empty membership")
+		require.Empty(t, none.PreviewAssets, "no preview without shares")
+		require.Empty(t, none.PreviewFee)
 
 		_, err = f.svc.Membership(f.ctx, poolAddr.Hex(), "nope")
 		require.ErrorIs(t, err, business.ErrValidation)
@@ -223,6 +236,14 @@ func (s *PoolServiceTestSuite) TestPools_PrepareLeaderOrderChecksLinkedWallet() 
 		asUnlinked := authCtx(f.ctx, util.IDString())
 		_, err = f.svc.PrepareLeaderOrder(asUnlinked, poolAddr.Hex(), chain.LeaderOrderLimit, args)
 		require.NoError(t, err)
+
+		// settleQueue is permissionless: a non-leader may prepare it.
+		tx, err = f.svc.PrepareLeaderOrder(asMember, poolAddr.Hex(), chain.LeaderOrderSettleQueue,
+			chain.LeaderOrderArgs{MaxLevels: 4})
+		require.NoError(t, err)
+		want, err := chain.StrategyPoolABI().Pack("settleQueue", big.NewInt(4))
+		require.NoError(t, err)
+		require.Equal(t, "0x"+common.Bytes2Hex(want), tx.Data)
 	})
 }
 
