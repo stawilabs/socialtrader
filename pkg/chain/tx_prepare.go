@@ -3,7 +3,6 @@ package chain
 import (
 	"encoding/hex"
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -69,8 +68,11 @@ func (p *Preparer) Prepare(req PrepareRequest) (PreparedTx, error) {
 }
 
 func (p *Preparer) approve(params map[string]string) (PreparedTx, error) {
-	token := p.mustAddr(params, "token")
-	amount, err := parseBig(params["amount"])
+	token, err := p.addrParam(params, "token")
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	amount, err := parseUint("amount", params["amount"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
@@ -86,8 +88,11 @@ func (p *Preparer) approve(params map[string]string) (PreparedTx, error) {
 }
 
 func (p *Preparer) deposit(params map[string]string) (PreparedTx, error) {
-	token := p.mustAddr(params, "token")
-	amount, err := parseBig(params["amount"])
+	token, err := p.addrParam(params, "token")
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	amount, err := parseUint("amount", params["amount"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
@@ -100,8 +105,11 @@ func (p *Preparer) deposit(params map[string]string) (PreparedTx, error) {
 }
 
 func (p *Preparer) withdraw(params map[string]string) (PreparedTx, error) {
-	token := p.mustAddr(params, "token")
-	amount, err := parseBig(params["amount"])
+	token, err := p.addrParam(params, "token")
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	amount, err := parseUint("amount", params["amount"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
@@ -114,8 +122,11 @@ func (p *Preparer) withdraw(params map[string]string) (PreparedTx, error) {
 }
 
 func (p *Preparer) claimToFree(params map[string]string) (PreparedTx, error) {
-	token := p.mustAddr(params, "token")
-	amount, err := parseBig(params["amount"])
+	token, err := p.addrParam(params, "token")
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	amount, err := parseUint("amount", params["amount"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
@@ -129,11 +140,11 @@ func (p *Preparer) claimToFree(params map[string]string) (PreparedTx, error) {
 
 func (p *Preparer) placeLimit(params map[string]string) (PreparedTx, error) {
 	isBid := strings.EqualFold(params["side"], "buy") || strings.EqualFold(params["is_bid"], "true")
-	price, err := parseU128(params["price"])
+	price, err := parseUint("price", params["price"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
-	baseAmt, err := parseU128(params["base_amount"])
+	baseAmt, err := parseUint("base_amount", params["base_amount"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
@@ -154,11 +165,11 @@ func (p *Preparer) placeLimit(params map[string]string) (PreparedTx, error) {
 
 func (p *Preparer) placeIoc(params map[string]string) (PreparedTx, error) {
 	isBuy := strings.EqualFold(params["side"], "buy") || strings.EqualFold(params["is_buy"], "true")
-	price, err := parseU128(params["price"])
+	price, err := parseUint("price", params["price"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
-	baseAmt, err := parseU128(params["base_amount"])
+	baseAmt, err := parseUint("base_amount", params["base_amount"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
@@ -175,9 +186,9 @@ func (p *Preparer) placeIoc(params map[string]string) (PreparedTx, error) {
 }
 
 func (p *Preparer) cancel(params map[string]string) (PreparedTx, error) {
-	id, ok := new(big.Int).SetString(params["order_id"], 10)
-	if !ok {
-		return PreparedTx{}, fmt.Errorf("invalid order_id")
+	id, err := parseUint("order_id", params["order_id"])
+	if err != nil || !id.IsUint64() {
+		return PreparedTx{}, fmt.Errorf("order_id must be a uint64 decimal")
 	}
 	book := p.bookAddrFromParams(params)
 	if book == "" {
@@ -191,9 +202,15 @@ func (p *Preparer) cancel(params map[string]string) (PreparedTx, error) {
 }
 
 func (p *Preparer) mint(params map[string]string) (PreparedTx, error) {
-	token := p.mustAddr(params, "token")
-	to := p.mustAddr(params, "to")
-	amount, err := parseBig(params["amount"])
+	token, err := p.addrParam(params, "token")
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	to, err := p.addrParam(params, "to")
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	amount, err := parseUint("amount", params["amount"])
 	if err != nil {
 		return PreparedTx{}, err
 	}
@@ -224,22 +241,22 @@ func (p *Preparer) bookAddrFromParams(params map[string]string) string {
 	return p.bookAddr()
 }
 
-func (p *Preparer) mustAddr(params map[string]string, key string) string {
+// addrParam resolves an address parameter, accepting the token symbol alias
+// (symbol=USDC|wS|S) for the token key, and names the field when invalid.
+func (p *Preparer) addrParam(params map[string]string, key string) (string, error) {
 	v := params[key]
-	if v == "" {
-		// resolve aliases
-		switch key {
-		case "token":
-			sym := strings.ToUpper(params["symbol"])
-			if sym == "USDC" {
-				return p.Addrs.Contracts["USDC"]
-			}
-			if sym == "WS" || sym == "S" {
-				return p.Addrs.Contracts["wS"]
-			}
+	if v == "" && key == "token" {
+		switch strings.ToUpper(params["symbol"]) {
+		case "USDC":
+			v = p.Addrs.Contracts["USDC"]
+		case "WS", "S":
+			v = p.Addrs.Contracts["wS"]
 		}
 	}
-	return v
+	if !common.IsHexAddress(v) {
+		return "", fmt.Errorf("%s must be a 0x-prefixed 20-byte hex address (or symbol USDC|wS)", key)
+	}
+	return v, nil
 }
 
 func (p *Preparer) tx(to string, data []byte, desc string) PreparedTx {
@@ -250,19 +267,4 @@ func (p *Preparer) tx(to string, data []byte, desc string) PreparedTx {
 		ChainID:     p.ChainID,
 		Description: desc,
 	}
-}
-
-func parseBig(s string) (*big.Int, error) {
-	if s == "" {
-		return nil, fmt.Errorf("amount required")
-	}
-	v, ok := new(big.Int).SetString(s, 10)
-	if !ok {
-		return nil, fmt.Errorf("invalid amount %q", s)
-	}
-	return v, nil
-}
-
-func parseU128(s string) (*big.Int, error) {
-	return parseBig(s)
 }
