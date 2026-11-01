@@ -38,7 +38,7 @@ contract PoolE2ETest is PoolFixture {
         uint256 deadline = block.timestamp + 1 hours;
         (uint8 v, bytes32 r, bytes32 s) = _permit(who, pk, amount, deadline);
         vm.prank(who);
-        return pool.depositWithPermit(amount, who, deadline, v, r, s);
+        return pool.depositWithPermit(amount, who, 0, deadline, v, r, s);
     }
 
     function test_e2e_joinTradeRedeem() public {
@@ -55,18 +55,23 @@ contract PoolE2ETest is PoolFixture {
         uint256 nps = pool.navPerShare();
         assertGt(nps, 1e18, "profitable round trip");
 
-        // 3. Alice exits while the pool is liquid: she pays the performance fee to the leader wallet.
+        // 3. Alice exits while the pool is liquid. The performance fee is crystallised pool-wide as leader
+        //    shares (10% of the gain above the high-water mark), so every member bears it proportionally and
+        //    no single redeem can dodge or reset it.
         (uint256 aliceAssets, uint256 aliceFee) = pool.previewRedeem(1_000e6);
-        assertGt(aliceFee, 0);
-        uint256 leaderBefore = usdc.balanceOf(leader);
+        assertEq(aliceFee, 0, "no per-redeem fee");
+        uint256 profit = (nps - 1e18) * pool.totalShares() / 1e18;
+        uint256 leaderSharesBefore = pool.shares(leader);
         uint256 aliceBefore = usdc.balanceOf(alice);
         vm.prank(alice);
-        assertEq(pool.redeem(1_000e6, alice), aliceAssets);
-        assertEq(usdc.balanceOf(alice) - aliceBefore, aliceAssets);
-        assertEq(usdc.balanceOf(leader) - leaderBefore, aliceFee);
-        assertEq(pool.hwmNavPerShare(), nps);
-        // within one quote unit per share of rounding dust
-        assertApproxEqAbs(pool.navPerShare(), nps, 1e18 / pool.totalShares() + 1, "fee leaves NAV per share unchanged");
+        uint256 paid = pool.redeem(1_000e6, alice, 0);
+        assertGt(paid, 0);
+        assertLe(paid, aliceAssets, "fee dilution is applied before the payout is computed");
+        assertEq(usdc.balanceOf(alice) - aliceBefore, paid);
+        uint256 feeShares = pool.shares(leader) - leaderSharesBefore;
+        uint256 feeValue = feeShares * pool.nav() / pool.totalShares();
+        assertApproxEqRel(feeValue, profit * 1000 / 10_000, 0.02e18, "leader fee ~10% of the gain");
+        assertApproxEqRel(pool.hwmNavPerShare(), pool.navPerShare(), 1e9, "HWM at the post-fee NAV per share");
 
         // 4. Leader goes almost fully into inventory; bob's redeem cannot be paid and queues.
         (,, uint256 mmClaimable) = vault.balanceOf(mm, address(wS));
@@ -77,7 +82,7 @@ contract PoolE2ETest is PoolFixture {
         buyAmount -= buyAmount % 1e16;
         _leaderBuys(buyAmount, P2);
         vm.prank(bob);
-        assertEq(pool.redeem(1_000e6, bob), 0, "queued");
+        assertEq(pool.redeem(1_000e6, bob, 0), 0, "queued");
         assertEq(pool.queuedRedeemTotalShares(), 1_000e6);
         assertEq(pool.shares(bob), 1_000e6);
 
@@ -85,7 +90,10 @@ contract PoolE2ETest is PoolFixture {
         vm.prank(mm);
         book.placeLimit(true, P2, buyAmount);
         vm.prank(leader);
-        assertEq(pool.sellInventoryForRedeems(buyAmount, P2, 5), buyAmount);
+        // The sale is clamped to what the queue needs: the leader cannot dump the whole inventory.
+        uint128 sold = pool.sellInventoryForRedeems(buyAmount, P2, 5);
+        assertGt(sold, 0);
+        assertLt(sold, buyAmount, "only the queued deficit is sold");
         (uint256 bobAssets,) = pool.previewRedeem(1_000e6);
         uint256 bobBefore = usdc.balanceOf(bob);
         vm.prank(alice);
@@ -93,7 +101,7 @@ contract PoolE2ETest is PoolFixture {
         assertEq(usdc.balanceOf(bob) - bobBefore, bobAssets);
         assertEq(pool.shares(bob), 0);
         assertEq(pool.queuedRedeemTotalShares(), 0);
-        assertEq(pool.totalShares(), 1_000e6, "only the leader remains");
+        assertEq(pool.totalShares(), pool.shares(leader), "only the leader remains (original shares plus fee shares)");
 
         // 6. Every pool trade was a taker fill: the protocol accrued fees the treasury can collect.
         uint256 protocolFees = vault.protocolFees(address(usdc));

@@ -78,7 +78,7 @@ contract StrategyPoolHandler is Test {
         usdc.mint(who, amount);
         vm.startPrank(who);
         usdc.approve(address(pool), amount);
-        try pool.deposit(amount, who) {
+        try pool.deposit(amount, who, 0) {
             totalDeposited += amount;
         } catch {}
         vm.stopPrank();
@@ -91,7 +91,7 @@ contract StrategyPoolHandler is Test {
         uint256 amount = bound(shareSeed, 1, available);
         vm.recordLogs();
         vm.prank(who);
-        try pool.redeem(amount, who) {} catch {}
+        try pool.redeem(amount, who, 0) {} catch {}
         _accountRedeemed();
     }
 

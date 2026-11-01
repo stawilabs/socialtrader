@@ -446,9 +446,13 @@ contract OrderBook is ReentrancyGuard {
             uint128 tradeBase = remaining < makerOrder.baseRemaining ? remaining : makerOrder.baseRemaining;
             uint256 quoteAmt = _quoteFor(tradeBase, makePrice);
             if (quoteAmt == 0) {
-                // Maker remainder is dust (rounds to zero quote): cancel it so the level stays tradeable.
-                _cancelOrder(oid, makerOrder);
-                continue;
+                if (_quoteFor(makerOrder.baseRemaining, makePrice) == 0) {
+                    // Maker remainder is dust (rounds to zero quote): cancel it so the level stays tradeable.
+                    _cancelOrder(oid, makerOrder);
+                    continue;
+                }
+                // The taker's own remainder is the dust: stop matching, never punish the maker.
+                break;
             }
             _executeFill(oid, makerOrder, makePrice, tradeBase, quoteAmt, takerIsBuy);
             lvl.totalBase -= tradeBase;

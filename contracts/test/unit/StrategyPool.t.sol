@@ -87,7 +87,7 @@ abstract contract PoolFixture is Test {
 
     function _deposit(address who, uint256 amount) internal returns (uint256) {
         vm.prank(who);
-        return pool.deposit(amount, who);
+        return pool.deposit(amount, who, 0);
     }
 
     /// @dev mm rests an ask, leader buys through the pool: pool ends with `amount` wS, lastTradePrice = price.
@@ -120,7 +120,7 @@ contract StrategyPoolTest is PoolFixture {
         vm.prank(leader);
         vm.expectEmit(true, true, false, true);
         emit IStrategyPool.Deposited(leader, leader, 1_000e6, 1_000e6, 1e18);
-        uint256 s = pool.deposit(1_000e6, leader);
+        uint256 s = pool.deposit(1_000e6, leader, 0);
         assertEq(s, 1_000e6);
         assertEq(pool.shares(leader), 1_000e6);
         assertEq(pool.totalShares(), 1_000e6);
@@ -161,7 +161,7 @@ contract StrategyPoolTest is PoolFixture {
 
         _deposit(leader, 1_000e6);
         vm.prank(alice);
-        uint256 s = pool.depositWithPermit(300e6, alice, deadline, v, r, sg);
+        uint256 s = pool.depositWithPermit(300e6, alice, 0, deadline, v, r, sg);
         assertEq(s, 300e6);
         assertEq(pool.shares(alice), 300e6);
     }
@@ -169,7 +169,7 @@ contract StrategyPoolTest is PoolFixture {
     function test_deposit_revertsZeroAmount() public {
         vm.prank(leader);
         vm.expectRevert(StrategyPool.ZeroAmount.selector);
-        pool.deposit(0, leader);
+        pool.deposit(0, leader, 0);
     }
 
     function test_deposit_revertsZeroShares() public {
@@ -186,7 +186,7 @@ contract StrategyPoolTest is PoolFixture {
         assertEq(pool.previewDeposit(1), 0);
         vm.prank(alice);
         vm.expectRevert(StrategyPool.ZeroShares.selector);
-        pool.deposit(1, alice);
+        pool.deposit(1, alice, 0);
     }
 
     function test_deposit_revertsWhenPaused() public {
@@ -194,7 +194,7 @@ contract StrategyPoolTest is PoolFixture {
         pool.setPaused(true);
         vm.prank(leader);
         vm.expectRevert(StrategyPool.Paused.selector);
-        pool.deposit(1e6, leader);
+        pool.deposit(1e6, leader, 0);
     }
 
     function test_deposit_revertsWhenFeatureOff() public {
@@ -203,7 +203,7 @@ contract StrategyPoolTest is PoolFixture {
         vm.stopPrank();
         vm.prank(leader);
         vm.expectRevert(StrategyPool.FeatureDisabled.selector);
-        pool.deposit(1e6, leader);
+        pool.deposit(1e6, leader, 0);
     }
 
     function test_deposit_revertsOverTvlCap() public {
@@ -211,23 +211,23 @@ contract StrategyPoolTest is PoolFixture {
         StrategyPool capped = StrategyPool(factory.createPool(MARKET, leader, 1000, 1000, 1_500e6, "room-2"));
         vm.startPrank(leader);
         usdc.approve(address(capped), type(uint256).max);
-        capped.deposit(1_000e6, leader);
+        capped.deposit(1_000e6, leader, 0);
         vm.expectRevert(StrategyPool.TvlCapExceeded.selector);
-        capped.deposit(600e6, leader);
-        capped.deposit(500e6, leader);
+        capped.deposit(600e6, leader, 0);
+        capped.deposit(500e6, leader, 0);
         vm.stopPrank();
     }
 
     function test_deposit_memberBeforeLeaderRevertsSkin() public {
         vm.prank(alice);
         vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
-        pool.deposit(100e6, alice);
+        pool.deposit(100e6, alice, 0);
 
         _deposit(leader, 1_000e6);
         vm.startPrank(alice);
         vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
-        pool.deposit(9_001e6, alice);
-        pool.deposit(9_000e6, alice);
+        pool.deposit(9_001e6, alice, 0);
+        pool.deposit(9_000e6, alice, 0);
         vm.stopPrank();
         assertEq(pool.shares(leader) * 10_000 / pool.totalShares(), 1000);
     }
@@ -240,15 +240,14 @@ contract StrategyPoolTest is PoolFixture {
         assertEq(pool.nav(), (1_000e6 - 200e6 - 200_000) + expectedBase);
     }
 
-    function test_nav_revertsNoMarkWithInventory() public {
+    function test_nav_usesStoredMarkWhenBookReportsZero() public {
         _deposit(leader, 1_000e6);
         _leaderBuys(100e18, P2);
+        uint256 navBefore = pool.nav();
         vm.mockCall(address(book), abi.encodeWithSignature("lastTradePrice()"), abi.encode(uint128(0)));
-        vm.expectRevert(StrategyPool.NoMark.selector);
-        pool.nav();
+        assertEq(pool.nav(), navBefore, "the stored mark keeps valuing inventory");
         vm.prank(alice);
-        vm.expectRevert(StrategyPool.NoMark.selector);
-        pool.deposit(1e6, alice);
+        pool.deposit(1e6, alice, 0);
         vm.clearMockedCalls();
     }
 
@@ -327,8 +326,6 @@ contract StrategyPoolTest is PoolFixture {
         pool.placeIoc(true, P2, 1e18, 5);
         vm.expectRevert(StrategyPool.NotLeader.selector);
         pool.cancel(1);
-        vm.expectRevert(StrategyPool.NotLeader.selector);
-        pool.claimToFree(address(usdc), 1);
         vm.stopPrank();
     }
 

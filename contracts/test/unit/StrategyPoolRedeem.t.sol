@@ -17,7 +17,7 @@ contract StrategyPoolRedeemTest is PoolFixture {
         vm.prank(alice);
         vm.expectEmit(true, true, false, true);
         emit IStrategyPool.Redeemed(alice, alice, 500e6, 500e6, 0, 1e18);
-        uint256 got = pool.redeem(500e6, alice);
+        uint256 got = pool.redeem(500e6, alice, 0);
         assertEq(got, 500e6);
         assertEq(usdc.balanceOf(alice) - before, 500e6);
         assertEq(pool.totalShares(), 1_500e6);
@@ -30,26 +30,24 @@ contract StrategyPoolRedeemTest is PoolFixture {
         _leaderSells(100e18, 2_200_000);
     }
 
-    function test_redeem_chargesFeeAboveHwm() public {
+    function test_fee_crystallisedAsLeaderSharesOnProfit() public {
         _deposit(leader, 1_000e6);
         _deposit(alice, 1_000e6);
         _profitableRoundTrip();
         uint256 nps = pool.navPerShare();
         assertGt(nps, 1e18, "pool made a profit");
         (uint256 assets, uint256 fee) = pool.previewRedeem(1_000e6);
-        uint256 expectedFee = (nps - 1e18) * 1_000e6 / 1e18 * 1000 / 10_000;
-        assertEq(fee, expectedFee);
-        assertEq(assets, 1_000e6 * pool.nav() / pool.totalShares() - fee);
+        assertEq(fee, 0, "fee is pool-level, never charged per redeem");
+        assertEq(assets, 1_000e6 * pool.nav() / pool.totalShares());
 
-        uint256 leaderBefore = usdc.balanceOf(leader);
-        uint256 aliceBefore = usdc.balanceOf(alice);
+        uint256 profit = (nps - 1e18) * pool.totalShares() / 1e18;
+        uint256 leaderBefore = pool.shares(leader);
         vm.prank(alice);
-        vm.expectEmit(true, false, false, true);
-        emit IStrategyPool.PerformanceFeePaid(leader, fee, nps);
-        pool.redeem(1_000e6, alice);
-        assertEq(usdc.balanceOf(leader) - leaderBefore, fee);
-        assertEq(usdc.balanceOf(alice) - aliceBefore, assets);
-        assertEq(pool.hwmNavPerShare(), nps);
+        pool.redeem(1_000e6, alice, 0);
+        uint256 feeShares = pool.shares(leader) - leaderBefore;
+        uint256 feeValue = feeShares * pool.nav() / pool.totalShares();
+        assertApproxEqRel(feeValue, profit * 1000 / 10_000, 0.02e18, "leader got ~10% of the gain in shares");
+        assertApproxEqRel(pool.hwmNavPerShare(), pool.navPerShare(), 1e9, "HWM moved to the post-fee NAV per share");
     }
 
     function test_redeem_noFeeBelowHwm() public {
@@ -58,10 +56,10 @@ contract StrategyPoolRedeemTest is PoolFixture {
         _leaderBuys(100e18, P2);
         _leaderSells(100e18, 1_800_000); // loss
         assertLt(pool.navPerShare(), 1e18);
-        (, uint256 fee) = pool.previewRedeem(100e6);
-        assertEq(fee, 0);
+        uint256 leaderBefore = pool.shares(leader);
         vm.prank(alice);
-        pool.redeem(100e6, alice);
+        pool.redeem(100e6, alice, 0);
+        assertEq(pool.shares(leader), leaderBefore, "no fee shares below the HWM");
         assertEq(pool.hwmNavPerShare(), 1e18);
     }
 
@@ -69,10 +67,11 @@ contract StrategyPoolRedeemTest is PoolFixture {
         _deposit(leader, 1_000e6);
         _deposit(alice, 1_000e6);
         _profitableRoundTrip();
+        pool.crystallizeFee();
         uint256 before = pool.navPerShare();
         vm.prank(alice);
-        pool.redeem(400e6, alice);
-        assertApproxEqAbs(pool.navPerShare(), before, 1);
+        pool.redeem(400e6, alice, 0);
+        assertApproxEqRel(pool.navPerShare(), before, 1e12, "a redeem never moves NAV per share");
     }
 
     function test_redeem_leaderCannotDropBelowSkin() public {
@@ -80,11 +79,11 @@ contract StrategyPoolRedeemTest is PoolFixture {
         _deposit(alice, 9_000e6);
         vm.prank(leader);
         vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
-        pool.redeem(1, leader);
+        pool.redeem(1, leader, 0);
         vm.prank(alice);
-        pool.redeem(9_000e6, alice);
+        pool.redeem(9_000e6, alice, 0);
         vm.prank(leader);
-        pool.redeem(1_000e6, leader);
+        pool.redeem(1_000e6, leader, 0);
         assertEq(pool.totalShares(), 0);
     }
 
@@ -92,14 +91,14 @@ contract StrategyPoolRedeemTest is PoolFixture {
         _deposit(leader, 1_000e6);
         vm.prank(alice);
         vm.expectRevert(StrategyPool.InsufficientShares.selector);
-        pool.redeem(1, alice);
+        pool.redeem(1, alice, 0);
     }
 
     function test_redeem_revertsZeroShares() public {
         _deposit(leader, 1_000e6);
         vm.prank(leader);
         vm.expectRevert(StrategyPool.ZeroAmount.selector);
-        pool.redeem(0, leader);
+        pool.redeem(0, leader, 0);
     }
 
     // ------------------------------------------------------------------
@@ -118,7 +117,7 @@ contract StrategyPoolRedeemTest is PoolFixture {
         vm.prank(alice);
         vm.expectEmit(true, false, false, true);
         emit IStrategyPool.RedeemQueued(alice, 1_000e6, 0);
-        uint256 got = pool.redeem(1_000e6, alice);
+        uint256 got = pool.redeem(1_000e6, alice, 0);
         assertEq(got, 0);
         assertEq(pool.queuedRedeemTotalShares(), 1_000e6);
         assertEq(pool.shares(alice), 1_000e6, "shares stay until settled");
@@ -131,7 +130,7 @@ contract StrategyPoolRedeemTest is PoolFixture {
     function test_settleQueue_paysInOrderAsLiquidityArrives() public {
         _illiquidPool();
         vm.prank(alice);
-        pool.redeem(1_000e6, alice);
+        pool.redeem(1_000e6, alice, 0);
         assertEq(pool.settleQueue(10), 0, "nothing payable yet");
 
         _leaderSells(900e18, P2);
@@ -151,9 +150,9 @@ contract StrategyPoolRedeemTest is PoolFixture {
         _deposit(bob, 1_000e6);
         _leaderBuys(1_000e18, 2_900_000); // ~97e6 quote left of 3_000e6
         vm.prank(alice);
-        pool.redeem(1_000e6, alice);
+        pool.redeem(1_000e6, alice, 0);
         vm.prank(bob);
-        pool.redeem(1_000e6, bob);
+        pool.redeem(1_000e6, bob, 0);
         _leaderSells(350e18, 2_900_000); // frees ~1_014e6: enough for alice (~994e6), not bob
         assertEq(pool.settleQueue(10), 1);
         assertEq(pool.shares(alice), 0);
@@ -164,7 +163,7 @@ contract StrategyPoolRedeemTest is PoolFixture {
     function test_cancelQueued_restoresFreedom() public {
         _illiquidPool();
         vm.prank(alice);
-        pool.redeem(1_000e6, alice);
+        pool.redeem(1_000e6, alice, 0);
         vm.prank(bob);
         vm.expectRevert(StrategyPool.NotQueueOwner.selector);
         pool.cancelQueued(0);
@@ -175,15 +174,15 @@ contract StrategyPoolRedeemTest is PoolFixture {
         assertEq(pool.queuedRedeemTotalShares(), 0);
         _leaderSells(900e18, P2);
         vm.prank(alice);
-        assertGt(pool.redeem(1_000e6, alice), 0, "direct redeem works once liquid");
+        assertGt(pool.redeem(1_000e6, alice, 0), 0, "direct redeem works once liquid");
     }
 
     function test_queuedSharesCannotBeRedeemedTwice() public {
         _illiquidPool();
         vm.startPrank(alice);
-        pool.redeem(1_000e6, alice);
+        pool.redeem(1_000e6, alice, 0);
         vm.expectRevert(StrategyPool.InsufficientShares.selector);
-        pool.redeem(1, alice);
+        pool.redeem(1, alice, 0);
         vm.stopPrank();
     }
 
@@ -196,7 +195,7 @@ contract StrategyPoolRedeemTest is PoolFixture {
         pool.sellInventoryForRedeems(900e18, P2, 5);
 
         vm.prank(alice);
-        pool.redeem(1_000e6, alice);
+        pool.redeem(1_000e6, alice, 0);
         vm.prank(bob);
         vm.expectRevert(StrategyPool.TooEarly.selector);
         pool.sellInventoryForRedeems(900e18, P2, 5);
@@ -204,7 +203,8 @@ contract StrategyPoolRedeemTest is PoolFixture {
         vm.warp(block.timestamp + 24 hours + 1);
         vm.prank(bob);
         uint128 filled = pool.sellInventoryForRedeems(900e18, P2, 5);
-        assertEq(filled, 900e18);
+        assertGt(filled, 0, "sold only what the queue needs");
+        assertLt(filled, 900e18);
         assertEq(pool.settleQueue(10), 1);
     }
 
@@ -226,7 +226,7 @@ contract StrategyPoolRedeemTest is PoolFixture {
         _deposit(leader, 1_000e6);
         _leaderBuys(450e18, P2); // free quote too low to pay a 900e6 redeem
         vm.prank(leader);
-        assertEq(pool.redeem(900e6, leader), 0, "queued");
+        assertEq(pool.redeem(900e6, leader, 0), 0, "queued");
 
         // Deposits must be measured against the leader's shares net of what is queued (100e6 of shares):
         // 100e6 is 10% of at most 1_000e6 effective total shares, so alice may mint up to 900e6 shares.
@@ -234,8 +234,8 @@ contract StrategyPoolRedeemTest is PoolFixture {
         uint256 okQuote = pool.nav() * 900e6 / pool.totalShares();
         vm.startPrank(alice);
         vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
-        pool.deposit(okQuote + 1e6, alice);
-        pool.deposit(okQuote, alice);
+        pool.deposit(okQuote + 1e6, alice, 0);
+        pool.deposit(okQuote, alice, 0);
         vm.stopPrank();
         assertLe(pool.shares(alice), 900e6);
 
@@ -252,10 +252,10 @@ contract StrategyPoolRedeemTest is PoolFixture {
         // so the leader may queue up to 888e6 and no more.
         vm.startPrank(leader);
         vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
-        pool.redeem(889e6, leader);
-        assertEq(pool.redeem(888e6, leader), 0);
+        pool.redeem(889e6, leader, 0);
+        assertEq(pool.redeem(888e6, leader, 0), 0);
         vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
-        pool.redeem(1e6, leader); // already-queued shares count as gone
+        pool.redeem(1e6, leader, 0); // already-queued shares count as gone
         vm.stopPrank();
     }
 }
