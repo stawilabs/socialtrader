@@ -21,6 +21,7 @@ var poolEventKinds = map[string]string{
 	"RedeemCancelled":    "redeem_cancelled",
 	"LeaderOrder":        "leader_order",
 	"PerformanceFeePaid": "fee_paid",
+	"MarkUpdated":        "mark_updated",
 	"PausedSet":          "paused",
 	"LeaderReplaced":     "leader_replaced",
 	"MaxTvlSet":          "max_tvl_set",

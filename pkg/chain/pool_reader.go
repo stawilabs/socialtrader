@@ -22,6 +22,8 @@ type PoolSnapshot struct {
 	MarketID          [32]byte
 	// QueuedRedeemShares are the shares waiting in the redeem queue.
 	QueuedRedeemShares *big.Int
+	// Mark is the pool's bounded mark price (quote per 1e18 base).
+	Mark *big.Int
 }
 
 // PoolReader reads StrategyPool views with eth_call.
@@ -51,6 +53,9 @@ func (r *PoolReader) Snapshot(ctx context.Context, pool common.Address, block *b
 		return snap, err
 	}
 	if snap.QueuedRedeemShares, err = r.bigInt(ctx, pool, block, "queuedRedeemTotalShares"); err != nil {
+		return snap, err
+	}
+	if snap.Mark, err = r.bigInt(ctx, pool, block, "mark"); err != nil {
 		return snap, err
 	}
 	out, err := r.view(ctx, pool, block, "leader")

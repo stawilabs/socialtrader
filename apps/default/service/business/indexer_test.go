@@ -140,6 +140,9 @@ func (s *IndexerTestSuite) TestIndexer_IndexesPoolCreatedThenDeposit() {
 		require.Equal(t, f.chain.hash(20).Hex(), hash)
 
 		require.ElementsMatch(t, []string{"created", "deposited"}, f.emitter.kindsSeen())
+		latest, err := f.repos.Navs.Latest(f.ctx, poolAddr.Hex())
+		require.NoError(t, err)
+		require.Equal(t, "1990000", latest.Mark, "the bounded mark is stored with every snapshot")
 		require.Equal(t, "indexed", business.Tier(12, 20, 10))
 		require.Equal(t, "finalized", business.Tier(10, 20, 10))
 	})

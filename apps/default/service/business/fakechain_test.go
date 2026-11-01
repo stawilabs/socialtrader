@@ -43,6 +43,8 @@ type poolState struct {
 	queued map[common.Address]map[uint64]*big.Int
 	// queuedTotal answers queuedRedeemTotalShares.
 	queuedTotal int64
+	// mark answers mark(); zero means 1_990_000.
+	mark int64
 }
 
 func newFakeChain(head uint64) *fakeChain {
@@ -195,6 +197,11 @@ func (f *fakeChain) CallContract(_ context.Context, call ethereum.CallMsg, block
 		return method.Outputs.Pack(st.marketID)
 	case "queuedRedeemTotalShares":
 		return method.Outputs.Pack(big.NewInt(st.queuedTotal))
+	case "mark":
+		if st.mark == 0 {
+			return method.Outputs.Pack(big.NewInt(1_990_000))
+		}
+		return method.Outputs.Pack(big.NewInt(st.mark))
 	case "previewRedeem":
 		// Scripted 1:1 payout with a 1% fee so tests can assert exact figures.
 		args, uerr := method.Inputs.Unpack(call.Data[4:])

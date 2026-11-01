@@ -178,6 +178,8 @@ message Pool {
   bool paused = 12;
   uint64 as_of_block = 13;
   string tier = 14;
+  // The pool's bounded mark (quote per 1e18 base) at the latest snapshot.
+  string mark = 15;
 }
 
 message ListPoolsRequest {}
@@ -251,12 +253,16 @@ message PreparePoolDepositRequest {
   string assets = 2;
   string receiver = 3;
   Permit permit = 4;
+  // Slippage floor: the deposit reverts if it would mint fewer shares. Default "0".
+  string min_shares = 5;
 }
 
 message PreparePoolRedeemRequest {
   string pool = 1;
   string shares = 2;
   string receiver = 3;
+  // Slippage floor: the redeem reverts if it would pay fewer assets. Default "0".
+  string min_assets = 4;
 }
 
 message PrepareLeaderOrderRequest {
@@ -269,6 +275,10 @@ message PrepareLeaderOrderRequest {
     KIND_SELL_FOR_REDEEMS = 5;
     // settleQueue(maxItems) is permissionless; max_levels carries maxItems.
     KIND_SETTLE_QUEUE = 6;
+    // cancelForRedeems(orderId) is permissionless while redeems are queued.
+    KIND_CANCEL_FOR_REDEEMS = 7;
+    // crystallizeFee() is permissionless.
+    KIND_CRYSTALLIZE_FEE = 8;
   }
   string pool = 1;
   Kind kind = 2;

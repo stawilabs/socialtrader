@@ -224,28 +224,30 @@ func ComputePerformance(series []*models.NavSnapshot) (returnBps, maxDrawdownBps
 	return ret.String(), maxDD.String()
 }
 
-// PrepareDeposit prepares a deposit into a known pool.
+// PrepareDeposit prepares a deposit into a known pool; minShares is the
+// slippage floor (empty = 0).
 func (s *PoolService) PrepareDeposit(
-	ctx context.Context, ref, assets, receiver string, permit *chain.Permit,
+	ctx context.Context, ref, assets, receiver, minShares string, permit *chain.Permit,
 ) (chain.PreparedTx, error) {
 	pool, err := s.lookup(ctx, ref)
 	if err != nil {
 		return chain.PreparedTx{}, err
 	}
-	tx, err := s.preparer.PoolDeposit(pool.Address, assets, receiver, permit)
+	tx, err := s.preparer.PoolDeposit(pool.Address, assets, receiver, minShares, permit)
 	if err != nil {
 		return chain.PreparedTx{}, fmt.Errorf("%w: %w", ErrValidation, err)
 	}
 	return tx, nil
 }
 
-// PrepareRedeem prepares a redeem from a known pool.
-func (s *PoolService) PrepareRedeem(ctx context.Context, ref, shares, receiver string) (chain.PreparedTx, error) {
+// PrepareRedeem prepares a redeem from a known pool; minAssets is the
+// slippage floor (empty = 0).
+func (s *PoolService) PrepareRedeem(ctx context.Context, ref, shares, receiver, minAssets string) (chain.PreparedTx, error) {
 	pool, err := s.lookup(ctx, ref)
 	if err != nil {
 		return chain.PreparedTx{}, err
 	}
-	tx, err := s.preparer.PoolRedeem(pool.Address, shares, receiver)
+	tx, err := s.preparer.PoolRedeem(pool.Address, shares, receiver, minAssets)
 	if err != nil {
 		return chain.PreparedTx{}, fmt.Errorf("%w: %w", ErrValidation, err)
 	}

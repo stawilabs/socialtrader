@@ -99,7 +99,7 @@ func (s *PoolsServer) PreparePoolDeposit(
 		}
 		permit = &chain.Permit{Deadline: p.GetDeadline(), V: uint8(p.GetV()), R: p.GetR(), S: p.GetS()}
 	}
-	tx, err := s.pools.PrepareDeposit(ctx, req.GetPool(), req.GetAssets(), req.GetReceiver(), permit)
+	tx, err := s.pools.PrepareDeposit(ctx, req.GetPool(), req.GetAssets(), req.GetReceiver(), req.GetMinShares(), permit)
 	if err != nil {
 		return nil, toConnectError(ctx, err)
 	}
@@ -110,7 +110,7 @@ func (s *PoolsServer) PreparePoolDeposit(
 func (s *PoolsServer) PreparePoolRedeem(
 	ctx context.Context, req *socialtraderv1.PreparePoolRedeemRequest,
 ) (*socialtraderv1.PreparedTx, error) {
-	tx, err := s.pools.PrepareRedeem(ctx, req.GetPool(), req.GetShares(), req.GetReceiver())
+	tx, err := s.pools.PrepareRedeem(ctx, req.GetPool(), req.GetShares(), req.GetReceiver(), req.GetMinAssets())
 	if err != nil {
 		return nil, toConnectError(ctx, err)
 	}
@@ -158,12 +158,14 @@ func (s *PoolsServer) CreatePool(
 }
 
 var leaderOrderKinds = map[socialtraderv1.PrepareLeaderOrderRequest_Kind]chain.LeaderOrderKind{
-	socialtraderv1.PrepareLeaderOrderRequest_KIND_LIMIT:            chain.LeaderOrderLimit,
-	socialtraderv1.PrepareLeaderOrderRequest_KIND_IOC:              chain.LeaderOrderIOC,
-	socialtraderv1.PrepareLeaderOrderRequest_KIND_CANCEL:           chain.LeaderOrderCancel,
-	socialtraderv1.PrepareLeaderOrderRequest_KIND_CLAIM:            chain.LeaderOrderClaim,
-	socialtraderv1.PrepareLeaderOrderRequest_KIND_SELL_FOR_REDEEMS: chain.LeaderOrderSellForRedeems,
-	socialtraderv1.PrepareLeaderOrderRequest_KIND_SETTLE_QUEUE:     chain.LeaderOrderSettleQueue,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_LIMIT:              chain.LeaderOrderLimit,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_IOC:                chain.LeaderOrderIOC,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_CANCEL:             chain.LeaderOrderCancel,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_CLAIM:              chain.LeaderOrderClaim,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_SELL_FOR_REDEEMS:   chain.LeaderOrderSellForRedeems,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_SETTLE_QUEUE:       chain.LeaderOrderSettleQueue,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_CANCEL_FOR_REDEEMS: chain.LeaderOrderCancelForRedeems,
+	socialtraderv1.PrepareLeaderOrderRequest_KIND_CRYSTALLIZE_FEE:    chain.LeaderOrderCrystallizeFee,
 }
 
 func poolToAPI(v business.PoolView) *socialtraderv1.Pool {
@@ -184,6 +186,7 @@ func poolToAPI(v business.PoolView) *socialtraderv1.Pool {
 	}
 	if v.Nav != nil {
 		out.Nav, out.NavPerShare, out.TotalShares, out.AsOfBlock = v.Nav.Nav, v.Nav.NavPerShare, v.Nav.TotalShares, v.Nav.Block
+		out.Mark = v.Nav.Mark
 	}
 	return out
 }

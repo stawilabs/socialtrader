@@ -742,6 +742,7 @@ func navSnapshot(pool common.Address, block uint64, blockHash string, snap *chai
 		Nav:          snap.Nav.String(),
 		TotalShares:  snap.TotalShares.String(),
 		QueuedShares: bigString(snap.QueuedRedeemShares),
+		Mark:         bigString(snap.Mark),
 		At:           time.Now().UTC(),
 	}
 }
