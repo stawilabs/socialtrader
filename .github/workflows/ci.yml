@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [main, master]
+    # Release tags run the full gate and then the BSR publish job (buf-push),
+    # which is tag-gated; without this filter a tag push never triggered CI.
+    tags: ['v*']
   pull_request:
 
 permissions:
