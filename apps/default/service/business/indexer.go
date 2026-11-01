@@ -534,8 +534,10 @@ func (ix *Indexer) gather(ctx context.Context, start, end uint64) (*batch, error
 }
 
 // resolveRoomCollision keeps one live pool per room. When pool's room is
-// held by another live pool (in the database or earlier in this batch), the
-// newer creation (block, then log index) stays live and the other is
+// held by another live pool (in the database or earlier in this batch): a
+// verified holder is never displaced (the newcomer stays orphaned); a
+// verified newcomer displaces an unverified holder; with neither verified
+// the newer creation (block, then log index) stays live. The loser is
 // orphaned with its trust dropped. It returns the address to orphan, or ""
 // when pool itself loses (it is then written orphaned).
 func (ix *Indexer) resolveRoomCollision(ctx context.Context, pool *models.Pool, created map[common.Address]*models.Pool) string {
@@ -557,13 +559,25 @@ func (ix *Indexer) resolveRoomCollision(ctx context.Context, pool *models.Pool, 
 	}
 	poolIsNewer := pool.CreatedBlock > holder.CreatedBlock ||
 		(pool.CreatedBlock == holder.CreatedBlock && pool.CreatedLogIndex > holder.CreatedLogIndex)
-	log := util.Log(ctx).WithFields(map[string]any{"room_ref": pool.RoomRef, "pool": pool.Address, "holder": holder.Address})
-	if poolIsNewer {
-		log.Warn("indexer -- room already held by a live pool; the older holder is orphaned")
+	log := util.Log(ctx).WithFields(map[string]any{"room_ref": pool.RoomRef, "pool": pool.Address,
+		"holder": holder.Address, "holder_verified": holder.RoomVerified, "pool_verified": pool.RoomVerified})
+	var poolWins bool
+	switch {
+	case holder.RoomVerified && !pool.RoomVerified:
+		poolWins = false // a binding the service verified is never displaced by chain state alone
+	case pool.RoomVerified && !holder.RoomVerified:
+		poolWins = true
+	case holder.RoomVerified && pool.RoomVerified:
+		poolWins = false // cannot both be verified; keep the one already serving the room
+	default:
+		poolWins = poolIsNewer
+	}
+	if poolWins {
+		log.Warn("indexer -- room already held by a live pool; the holder is orphaned")
 		holder.Orphaned, holder.RoomVerified = true, false
 		return holder.Address
 	}
-	log.Warn("indexer -- room already held by a newer live pool; this pool stays orphaned")
+	log.Warn("indexer -- room already held by a live pool that keeps it; this pool stays orphaned")
 	pool.Orphaned, pool.RoomVerified = true, false
 	return ""
 }

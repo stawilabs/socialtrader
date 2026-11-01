@@ -29,10 +29,11 @@ type HeadSource interface {
 
 // PoolRepos are the repositories the pool service reads.
 type PoolRepos struct {
-	Pools       repository.PoolRepository
-	Memberships repository.PoolMembershipRepository
-	Navs        repository.NavSnapshotRepository
-	Links       repository.WalletLinkRepository
+	Pools        repository.PoolRepository
+	Memberships  repository.PoolMembershipRepository
+	Navs         repository.NavSnapshotRepository
+	Links        repository.WalletLinkRepository
+	Reservations repository.RoomReservationRepository
 }
 
 // PoolView is a pool with its latest NAV and verification tier.

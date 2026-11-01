@@ -657,3 +657,31 @@ func (s *IndexerTestSuite) TestIndexer_UnorphanCollisionDoesNotStallBatch() {
 		require.True(t, data.ErrorIsNoRows(err), "the displaced holder is orphaned")
 	})
 }
+
+func (s *IndexerTestSuite) TestIndexer_UnverifiedNewcomerNeverDisplacesVerifiedHolder() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.chain.pools[pool2Addr] = f.chain.pools[poolAddr]
+		// Pool B holds room-1, created at block 10, and the service verified it.
+		f.chain.addLog(packEvent(chain.PoolFactoryABI().Events["PoolCreated"], factoryAddr, 10, 1,
+			[]common.Hash{addrTopic(pool2Addr), marketHash, addrTopic(leaderAddr)}, "room-1"))
+		require.NoError(t, f.indexer.Poll(f.ctx))
+		require.NoError(t, f.repos.Pools.SetRoomVerified(f.ctx, pool2Addr.Hex(), true))
+
+		// A newer, unverified creation for the same room appears on chain.
+		f.chain.head = 30
+		f.chain.addLog(packEvent(chain.PoolFactoryABI().Events["PoolCreated"], factoryAddr, 25, 0,
+			[]common.Hash{addrTopic(poolAddr), marketHash, addrTopic(leaderAddr)}, "room-1"))
+		require.NoError(t, f.indexer.Poll(f.ctx), "the collision is resolved, the batch commits")
+
+		live, err := f.repos.Pools.GetByRoomRef(f.ctx, "room-1")
+		require.NoError(t, err)
+		require.Equal(t, pool2Addr.Hex(), common.HexToAddress(live.Address).Hex(), "a verified holder is never displaced")
+		require.True(t, live.RoomVerified)
+		_, err = f.repos.Pools.GetByAddress(f.ctx, poolAddr.Hex())
+		require.True(t, data.ErrorIsNoRows(err), "the unverified newcomer is left orphaned")
+		block, _, err := f.repos.Cursors.Get(f.ctx, business.IndexCursorName)
+		require.NoError(t, err)
+		require.Equal(t, uint64(30), block)
+	})
+}
