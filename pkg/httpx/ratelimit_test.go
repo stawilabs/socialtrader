@@ -1,6 +1,7 @@
 package httpx_test
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -158,4 +159,32 @@ func TestRateLimit_MultipleForwardedForLinesHandled(t *testing.T) {
 	req.Header.Add("X-Forwarded-For", "203.0.113.9")
 	req.Header.Add("X-Forwarded-For", "10.0.0.5")
 	require.Equal(t, "203.0.113.9", rl.KeyFor(req))
+}
+
+func TestRateLimit_TableNeverExceedsCap(t *testing.T) {
+	const maxVisitors = 50
+	rl := httpx.NewRateLimiter(1, 1, nil, maxVisitors)
+	h := rl.Middleware(okHandler())
+
+	// maxVisitors+100 distinct keys inside one second: nothing is evictable,
+	// the table must stay at the cap and the excess shares one overflow
+	// bucket, so most of it is throttled instead of each key getting a burst.
+	allowed, denied := 0, 0
+	for i := range maxVisitors + 100 {
+		code := hit(h, fmt.Sprintf("203.0.%d.%d:1", i/256, i%256), "")
+		switch code {
+		case http.StatusOK:
+			allowed++
+		case http.StatusTooManyRequests:
+			denied++
+		default:
+			t.Fatalf("unexpected status %d", code)
+		}
+	}
+	require.LessOrEqual(t, rl.Visitors(), maxVisitors, "the visitor table is a hard cap")
+	require.Equal(t, maxVisitors+1, allowed, "one burst per tabled key plus one from the shared overflow bucket")
+	require.Equal(t, 99, denied, "the rest of the overflow traffic is throttled")
+
+	// A tabled visitor's bucket is untouched by the overflow churn.
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.0.0:2", ""))
 }

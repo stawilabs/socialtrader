@@ -28,6 +28,9 @@ type RateLimiter struct {
 	mu       sync.Mutex
 	visitors map[string]*list.Element
 	order    *list.List // least recently seen at the front
+	// overflow serves newcomers while the table is full of recently seen
+	// visitors: they share one bucket instead of each minting a fresh burst.
+	overflow *rate.Limiter
 	now      func() time.Time
 }
 
@@ -49,7 +52,8 @@ func NewRateLimiter(rps float64, burst int, trusted []*net.IPNet, maxVisitors in
 	}
 	return &RateLimiter{
 		rps: rate.Limit(rps), burst: burst, trusted: trusted, maxVisitors: maxVisitors,
-		visitors: map[string]*list.Element{}, order: list.New(), now: time.Now,
+		visitors: map[string]*list.Element{}, order: list.New(),
+		overflow: rate.NewLimiter(rate.Limit(rps), burst), now: time.Now,
 	}
 }
 
@@ -149,6 +153,11 @@ func (l *RateLimiter) allow(key string) bool {
 			}
 			delete(l.visitors, oldest.Value.(*visitor).key)
 			l.order.Remove(oldest)
+		}
+		if len(l.visitors) >= l.maxVisitors {
+			// The cap is a hard invariant: with nothing evictable the
+			// newcomer draws from the shared overflow bucket.
+			return l.overflow.Allow()
 		}
 		el = l.order.PushBack(&visitor{key: key, limiter: rate.NewLimiter(l.rps, l.burst), seen: now})
 		l.visitors[key] = el
