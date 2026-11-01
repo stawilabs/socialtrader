@@ -1,6 +1,8 @@
 # Ship readiness
 
-**Re-verified:** 2026-11-01 against commit `5213d38` (fresh `git clone --recurse-submodules`, then `make ci` and `scripts/e2e-revenue.sh`, both passing). The two commits after it (`50242e7`, this file) change CI configuration and documentation only. The chat fork was verified independently at `e247626` (clean tree; `make lint` 0 issues; `make test` 0 failures; `flutter analyze` clean; `flutter test` 2368 passed).
+**Re-verified:** 2026-11-01. The full gate (fresh `git clone --recurse-submodules`, `make ci`, `scripts/e2e-revenue.sh`) passed at `5213d38` and again at `fa130b2` (which hardened the e2e readiness wait after a silent timing failure at `2aaf676`). Commits `45d385d` and `e6ba6fd` after it change only the Flutter terminal (Android Gradle config, WalletConnect init bound and race-free on retry, phone header): `flutter analyze` clean, `flutter test` 69 passed, Go lint re-run by the pre-commit hook, contracts and service untouched. The chat fork was verified independently at `e247626` (clean tree; `make lint` 0 issues; `make test` 0 failures; `flutter analyze` clean; `flutter test` 2368 passed) and its vendored protos and generated Dart match the service protos at the final commit.
+
+**Device-level check (Android 35 emulator, Pixel 6 profile):** the terminal debug APK installs and launches, selects the WalletConnect backend, lists the pools indexed by the live service, opens the Reown wallet picker and renders a pairing QR. Completing a signature needs a real Reown project id and a wallet app, which are user-owned. The chat fork's Android debug APK assembles with WalletConnect enabled once a Firebase `google-services.json` is supplied (upstream requirement, gitignored; a placeholder was used for the build check and not committed).
 
 **Verdict:** **READY WITH CONDITIONS** for Sonic testnet (chain id 14601) and local Anvil with mock tokens. **NOT READY** for mainnet or any real funds until the conditions below are met.
 
@@ -16,7 +18,7 @@
 | Security | FAIL (8) | PASS | `OPERATOR_ADMIN_ROLE` split and keyless timelock deploy (tested); no unauthenticated writes; SIWE-bound wallet links; exact CORS; spoof-proof rate limit with hard cap; redacted RPC errors; service holds only the pool-creator key |
 | Operations | FAIL (9) | PASS | Committed, submodules pinned, clean clone builds; CI covers contracts, Go (race + testcontainers), govulncheck, OpenAPI, Flutter, e2e; Dockerfile (static, non-root, migrations); `setup` mode; pinned and checksummed shared Makefile |
 
-Test counts at the verified commit: Foundry 166 (unit, e2e, vault invariants, pool invariants with adversarial actions: wash trades, hostile inventory sales, queue spam, leader replacement); Go 10 packages under `-race` with testcontainers; golangci-lint 0; govulncheck 0; Flutter terminal 66; chat-fork module 100+ (2368 total in that app).
+Test counts at the verified commit: Foundry 166 (unit, e2e, vault invariants, pool invariants with adversarial actions: wash trades, hostile inventory sales, queue spam, leader replacement); Go 10 packages under `-race` with testcontainers; golangci-lint 0; govulncheck 0; Flutter terminal 69; chat-fork module 100+ (2368 total in that app).
 
 ## Proven by code, not claimed
 
@@ -33,6 +35,7 @@ Test counts at the verified commit: Foundry 166 (unit, e2e, vault invariants, po
 - **Mobile signing:** WalletConnect (Reown AppKit 1.9.0) in both the chat app and the terminal behind `WALLETCONNECT_PROJECT_ID`, with chain switching and `personal_sign` for wallet links; read-only fallback without a project id.
 - **Independent contract review:** performed and every finding fixed with regression tests (see above).
 - **Supply chain:** shared Makefile pinned by commit and checksum; every GitHub Action pinned to a commit SHA; read-only workflow token.
+- **Android build of the terminal:** found broken on first APK build (a reown_appkit transitive plugin declares compileSdk 31 and a missing ProGuard file); fixed in the root Gradle file. The same run found and fixed an unbounded WalletConnect initialisation spinner and a header drawn under the status bar; each has a regression test.
 
 ## External prerequisites before mainnet or real funds
 

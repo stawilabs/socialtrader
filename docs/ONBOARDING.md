@@ -50,6 +50,20 @@ iOS target is added (`flutter create --platforms=ios .`), add the same scheme un
 list the wallet schemes you want detected under `LSApplicationQueriesSchemes` in `ios/Runner/Info.plist`.
 `sendPrepared` asks the wallet to switch chains when the session is not on the transaction's `chainId`;
 only Sonic (146) and Sonic testnet (14601) are registered, so a local anvil chain stays web-only.
+If the Reown relay cannot be reached (wrong project id, no network) the connect attempt fails after
+20 seconds with an error naming `WALLETCONNECT_PROJECT_ID` instead of spinning.
+
+Android debug build, installable on an emulator (`flutter emulators`, or `avdmanager`):
+
+```bash
+flutter build apk --debug --dart-define=API_BASE_URL=http://10.0.2.2:18081 \
+  --dart-define=WALLETCONNECT_PROJECT_ID=<your reown project id>
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+```
+
+`10.0.2.2` is the emulator's alias for the host. `android/build.gradle.kts` lifts every plugin module
+to compileSdk 36 and drops ProGuard files that pub packages reference but do not ship; without that
+the `coinbase_wallet_sdk` module pulled in by `reown_appkit` fails the build under AGP 9.
 
 ## Sonic testnet (chain id 14601)
 
@@ -66,7 +80,7 @@ Write the printed addresses to an `addresses.json` (same shape as the local one)
 
 ```bash
 make ci                                  # everything CI runs
-cd contracts && forge test               # 147 tests incl. vault and pool invariants
+cd contracts && forge test               # 166 tests incl. vault and pool invariants
 go test ./... -race -count=1 -p 1        # needs Docker
 cd apps/socialtrader && flutter test
 ```
