@@ -124,3 +124,25 @@ forge test              # 55+ tests including MarketE2E + vault invariants
 - [ ] Treasury address correct
 - [ ] Seed liquidity (place asks/bids from ops wallet)
 - [ ] Status page / in-app degraded banner (system/status)
+
+## Publishing the protos (maintainers)
+
+The service's protos live in `proto/` and the Go they generate is vendored in
+`gen/go` (that is what the build uses; see `proto/buf.gen.go.yaml`). The
+module is also published to the Buf Schema Registry as
+`buf.build/stawi/socialtrader` so other services and SDKs can depend on it.
+
+Publishing happens from CI, never from a laptop:
+
+1. Make sure `cd proto && buf lint` is clean and the generated Go is
+   committed (`buf generate --template buf.gen.go.yaml` then `goimports -w gen/go`).
+2. Create a BSR token for the `stawi` organisation (buf.build → Settings →
+   API tokens) and store it as the repository secret `BUF_TOKEN`.
+3. Tag the release: `git tag v1.2.3 && git push origin v1.2.3`.
+
+The `buf-push` job in `.github/workflows/ci.yml` runs only on `v*` tags and
+only when `BUF_TOKEN` is set; it lints and pushes `proto/` with
+`bufbuild/buf-action`. Without the secret the job logs "skipping" and the
+release is unaffected. Consumers then pin
+`buf.build/gen/go/stawi/socialtrader/{protocolbuffers,connectrpc}/go` at the
+pushed commit, exactly as this repository pins the chat module.

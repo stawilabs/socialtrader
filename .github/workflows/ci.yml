@@ -75,3 +75,30 @@ jobs:
         run: |
           export PATH="$HOME/.foundry/bin:$PATH"
           bash scripts/e2e-revenue.sh
+
+  # Publishes proto/ to buf.build/stawi/socialtrader on release tags only, and
+  # only when the repository has a BUF_TOKEN secret (forks and local clones do
+  # not). The vendored gen/go modules stay the build input; the BSR copy is for
+  # other services and SDKs. See docs/ONBOARDING.md "Publishing the protos".
+  buf-push:
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [go]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for BUF_TOKEN
+        id: token
+        run: |
+          if [ -n "${{ secrets.BUF_TOKEN }}" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Push to the BSR
+        if: steps.token.outputs.present == 'true'
+        uses: bufbuild/buf-action@v1
+        with:
+          token: ${{ secrets.BUF_TOKEN }}
+          input: proto
+          lint: true
+          breaking: false
+          push: true
+      - name: Skipped
+        if: steps.token.outputs.present != 'true'
+        run: echo "BUF_TOKEN not set; skipping buf push"
