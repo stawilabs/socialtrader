@@ -45,12 +45,16 @@ type RateLimiter struct {
 	mu       sync.Mutex
 	visitors map[string]*list.Element
 	order    *list.List // least recently seen at the front
-	// perPrefix counts tabled keys per coarse prefix.
-	perPrefix map[string]int
+	// prefixes holds, per coarse prefix, that prefix's own LRU of tabled
+	// entries, so a reclaim inspects one element rather than the table.
+	prefixes map[string]*list.List
 	// overflow serves clients the table will not take (full, or their prefix
 	// at its cap): one bucket per shard, sharded by coarse prefix.
 	overflow [overflowShards]*rate.Limiter
 	now      func() time.Time
+	// walked counts elements inspected by eviction and reclaim (tests pin
+	// the constant-time bound with it).
+	walked int
 }
 
 type visitor struct {
@@ -58,6 +62,8 @@ type visitor struct {
 	prefix  string
 	limiter *rate.Limiter
 	seen    time.Time
+	// pel is the entry's element in its prefix's LRU.
+	pel *list.Element
 }
 
 // NewRateLimiter creates a limiter allowing rps requests per second with the
@@ -72,8 +78,23 @@ func NewRateLimiter(rps float64, burst int, trusted []*net.IPNet, maxVisitors in
 	}
 	return &RateLimiter{
 		rps: rate.Limit(rps), burst: burst, trusted: trusted, maxVisitors: maxVisitors,
-		visitors: map[string]*list.Element{}, order: list.New(), perPrefix: map[string]int{}, now: time.Now,
+		visitors: map[string]*list.Element{}, order: list.New(), prefixes: map[string]*list.List{}, now: time.Now,
 	}
+}
+
+// Walked is the number of table elements eviction and reclaim have inspected.
+func (l *RateLimiter) Walked() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.walked
+}
+
+// evictable reports whether an entry may leave the table: only a bucket that
+// has fully refilled, so eviction can never reset a limit. (A refilled bucket
+// is exactly what a newcomer would get anyway.)
+func (l *RateLimiter) evictable(v *visitor, now time.Time) bool {
+	l.walked++
+	return now.Sub(v.seen) >= evictionGrace && v.limiter.TokensAt(now) >= float64(l.burst)
 }
 
 // OverflowShards is the fixed number of overflow buckets.
@@ -211,7 +232,7 @@ func (l *RateLimiter) allow(key string) bool {
 	el, ok := l.visitors[key]
 	if !ok {
 		prefix := coarsePrefixOfKey(key)
-		if l.perPrefix[prefix] >= l.prefixCap() && !l.reclaimStale(prefix, now) {
+		if l.prefixCount(prefix) >= l.prefixCap() && !l.reclaimStale(prefix, now) {
 			// One coarse prefix may not fill the table: at its cap, with
 			// every entry of its own fresh, it is served from its overflow
 			// shard.
@@ -222,7 +243,7 @@ func (l *RateLimiter) allow(key string) bool {
 		// reset an active (possibly throttled) bucket.
 		for len(l.visitors) >= l.maxVisitors {
 			oldest := l.order.Front()
-			if oldest == nil || now.Sub(oldest.Value.(*visitor).seen) < evictionGrace {
+			if oldest == nil || !l.evictable(oldest.Value.(*visitor), now) {
 				break
 			}
 			l.remove(oldest)
@@ -232,54 +253,76 @@ func (l *RateLimiter) allow(key string) bool {
 			// newcomer draws from its prefix's overflow shard.
 			return l.overflowFor(prefix).AllowN(now, 1)
 		}
-		el = l.order.PushBack(&visitor{key: key, prefix: prefix, limiter: rate.NewLimiter(l.rps, l.burst), seen: now})
+		v := &visitor{key: key, prefix: prefix, limiter: rate.NewLimiter(l.rps, l.burst), seen: now}
+		el = l.order.PushBack(v)
 		l.visitors[key] = el
-		l.perPrefix[prefix]++
+		pl := l.prefixes[prefix]
+		if pl == nil {
+			pl = list.New()
+			l.prefixes[prefix] = pl
+		}
+		v.pel = pl.PushBack(el)
 	} else {
-		el.Value.(*visitor).seen = now
+		v := el.Value.(*visitor)
+		v.seen = now
 		l.order.MoveToBack(el)
+		l.prefixes[v.prefix].MoveToBack(v.pel)
 	}
 	// Buckets refill on the limiter's clock, so it is the one source of time.
 	return el.Value.(*visitor).limiter.AllowN(now, 1)
 }
 
 // expireIdle drops entries idle for longer than idleExpiry from the front of
-// the LRU; amortised, since the front is always the least recently seen.
+// the LRU; amortised, since the front is always the least recently seen. An
+// idle entry whose bucket is somehow not refilled (rate zero) is kept.
 func (l *RateLimiter) expireIdle(now time.Time) {
 	for {
 		oldest := l.order.Front()
-		if oldest == nil || now.Sub(oldest.Value.(*visitor).seen) < idleExpiry {
+		if oldest == nil {
+			return
+		}
+		v := oldest.Value.(*visitor)
+		if now.Sub(v.seen) < idleExpiry || !l.evictable(v, now) {
 			return
 		}
 		l.remove(oldest)
 	}
 }
 
-// reclaimStale frees one of prefix's own entries that is past the eviction
-// grace, walking the bounded LRU from the least recently seen. It reports
-// whether a slot was freed.
-func (l *RateLimiter) reclaimStale(prefix string, now time.Time) bool {
-	for el := l.order.Front(); el != nil; el = el.Next() {
-		v := el.Value.(*visitor)
-		if now.Sub(v.seen) < evictionGrace {
-			// Entries are ordered by last-seen, so nothing beyond is stale.
-			return false
-		}
-		if v.prefix == prefix {
-			l.remove(el)
-			return true
-		}
+// prefixCount is how many tabled entries a coarse prefix holds.
+func (l *RateLimiter) prefixCount(prefix string) int {
+	if pl := l.prefixes[prefix]; pl != nil {
+		return pl.Len()
 	}
-	return false
+	return 0
 }
 
-// remove drops a tabled visitor and its prefix count.
+// reclaimStale frees the prefix's least recently seen entry if it is
+// evictable; O(1), since each prefix keeps its own LRU. It reports whether a
+// slot was freed.
+func (l *RateLimiter) reclaimStale(prefix string, now time.Time) bool {
+	pl := l.prefixes[prefix]
+	if pl == nil || pl.Front() == nil {
+		return false
+	}
+	oldest := pl.Front().Value.(*list.Element)
+	if !l.evictable(oldest.Value.(*visitor), now) {
+		return false
+	}
+	l.remove(oldest)
+	return true
+}
+
+// remove drops a tabled visitor from the table and its prefix's LRU.
 func (l *RateLimiter) remove(el *list.Element) {
 	v := el.Value.(*visitor)
 	delete(l.visitors, v.key)
 	l.order.Remove(el)
-	if l.perPrefix[v.prefix]--; l.perPrefix[v.prefix] <= 0 {
-		delete(l.perPrefix, v.prefix)
+	if pl := l.prefixes[v.prefix]; pl != nil {
+		pl.Remove(v.pel)
+		if pl.Len() == 0 {
+			delete(l.prefixes, v.prefix)
+		}
 	}
 }
 
