@@ -1,6 +1,6 @@
 # Ship readiness
 
-**Re-verified:** 2026-11-01 against commit `a96933c` (clean clone with submodules, `make ci` and `scripts/e2e-revenue.sh`, both passing), after the production-readiness audit of the same date found the previous "production-ready for staging" claim unsupported.
+**Re-verified:** 2026-11-01 against commit `6c31fde` (the final tree; a fresh `git clone --recurse-submodules`, then `make ci` and `scripts/e2e-revenue.sh`, both passing), after the production-readiness audit of the same date found the previous "production-ready for staging" claim unsupported. The commit that adds this paragraph changes documentation only. The chat fork was verified independently at `0e76f5b` (clean tree; `make lint` 0 issues; `make test` 0 failures; `flutter analyze` clean; `flutter test` 2349 passed).
 
 **Verdict:** **READY WITH CONDITIONS** for Sonic testnet (chain id 14601) and local Anvil with mock tokens. **NOT READY** for mainnet or any real funds until the conditions below are met.
 
@@ -26,6 +26,8 @@ Test counts at the verified commit: Foundry 147 (unit, e2e, vault and pool invar
 - Reorg rewinds recompute pools and memberships and move the cursor atomically: `apps/default/service/business/indexer_test.go`.
 
 ## Conditions before mainnet or real funds
+
+Every issue raised by the audit, by the two independent code reviews and by the per-commit security review is closed in code with a regression test; nothing is open in either repository. The items below are prerequisites outside the codebase that only the operators can supply.
 
 1. External audit of `AssetVault`, `OrderBook`, `StrategyPool`, `PoolFactory`, `FeeRouter`, `MarketFactory`, `MarketRegistry`.
 2. Canonical USDC and wS addresses with `DEPLOY_MOCKS=false`, conservative `TVL_CAP_*`, `USE_TIMELOCK=true`, multisig as proposer, hot `PAUSER` key.
