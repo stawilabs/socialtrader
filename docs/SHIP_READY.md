@@ -1,6 +1,6 @@
 # Ship readiness
 
-**Re-verified:** 2026-11-01 against commit `49cc821` (clean clone, `make ci` and `scripts/e2e-revenue.sh`), after the production-readiness audit of the same date found the previous "production-ready for staging" claim unsupported.
+**Re-verified:** 2026-11-01 against commit `a96933c` (clean clone with submodules, `make ci` and `scripts/e2e-revenue.sh`, both passing), after the production-readiness audit of the same date found the previous "production-ready for staging" claim unsupported.
 
 **Verdict:** **READY WITH CONDITIONS** for Sonic testnet (chain id 14601) and local Anvil with mock tokens. **NOT READY** for mainnet or any real funds until the conditions below are met.
 
@@ -16,7 +16,7 @@
 | Security | FAIL (8) | PASS | `OPERATOR_ADMIN_ROLE` split and keyless timelock deploy (tested); no unauthenticated writes; SIWE-bound wallet links; exact CORS; spoof-proof rate limit with hard cap; redacted RPC errors; service holds only the pool-creator key |
 | Operations | FAIL (9) | PASS | Committed, submodules pinned, clean clone builds; CI covers contracts, Go (race + testcontainers), govulncheck, OpenAPI, Flutter, e2e; Dockerfile (static, non-root, migrations); `setup` mode; pinned and checksummed shared Makefile |
 
-Test counts at the verified commit: Foundry 147 (unit, e2e, vault and pool invariants); Go 9 packages under `-race`; Flutter terminal 37; chat-fork module 73 (in the `stawilabs/chat` repo, branch `feat/socialtrader`, 2343 total).
+Test counts at the verified commit: Foundry 147 (unit, e2e, vault and pool invariants); Go 10 packages under `-race` with testcontainers; golangci-lint 0 issues; govulncheck 0; Flutter terminal 37; chat-fork module 73 (in the `stawilabs/chat` repo, branch `feat/socialtrader` at `0e76f5b`, 2349 total).
 
 ## Proven by code, not claimed
 
@@ -32,7 +32,7 @@ Test counts at the verified commit: Foundry 147 (unit, e2e, vault and pool invar
 3. Protos published to the BSR (`buf.build/stawi/socialtrader`) so the chat fork stops vendoring them.
 4. Mobile signing (WalletConnect) in both apps; today only web signs.
 5. Alerting on `/readyz`, indexer lag, vault solvency and pool NAV divergence; a Keto service-account tuple and `POOL_CREATOR_KEY_FILE` provisioned per environment.
-6. Review follow-ups in flight on `feat/service` (performance series window, room verification across reorg, deep-reorg walk-back, backfill card suppression, neutral membership cards, serialized pool creation) must land and re-pass `make ci`; this file is updated with the final commit when they do.
+6. Two independent code reviews (terminal app, Go service) and the automated security review of every commit were applied in full: performance series window, room verification bound to its binding and preserved across reorgs, deep-reorg walk-back, backfill card suppression, neutral membership cards, atomic room reservation, serialized pool creation, and a rate limiter that is spoof-proof, hard-capped, prefix-sharded and never resets a throttled bucket. All landed before `a96933c`.
 
 ## How to re-run this verification
 
