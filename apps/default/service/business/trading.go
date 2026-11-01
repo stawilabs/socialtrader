@@ -147,6 +147,16 @@ func (s *TradingService) knownTokens(ctx context.Context) []TokenBalance {
 	return out
 }
 
+// KnownTokens lists the symbols of every token the service knows.
+func (s *TradingService) KnownTokens(ctx context.Context) []string {
+	tokens := s.knownTokens(ctx)
+	out := make([]string, 0, len(tokens))
+	for _, t := range tokens {
+		out = append(out, t.Symbol)
+	}
+	return out
+}
+
 // Prepare builds non-custodial calldata for an intent; market-aware for order
 // intents. Validation failures carry the reason.
 func (s *TradingService) Prepare(ctx context.Context, intent string, params map[string]string) (chain.PreparedTx, error) {

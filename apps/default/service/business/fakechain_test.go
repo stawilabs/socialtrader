@@ -41,6 +41,8 @@ type poolState struct {
 	// or below the queried block wins.
 	shares map[common.Address]map[uint64]*big.Int
 	queued map[common.Address]map[uint64]*big.Int
+	// queuedTotal answers queuedRedeemTotalShares.
+	queuedTotal int64
 }
 
 func newFakeChain(head uint64) *fakeChain {
@@ -191,6 +193,8 @@ func (f *fakeChain) CallContract(_ context.Context, call ethereum.CallMsg, block
 		return method.Outputs.Pack(st.skinBps)
 	case "marketId":
 		return method.Outputs.Pack(st.marketID)
+	case "queuedRedeemTotalShares":
+		return method.Outputs.Pack(big.NewInt(st.queuedTotal))
 	case "previewRedeem":
 		// Scripted 1:1 payout with a 1% fee so tests can assert exact figures.
 		args, uerr := method.Inputs.Unpack(call.Data[4:])

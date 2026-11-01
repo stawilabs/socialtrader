@@ -20,6 +20,8 @@ type PoolSnapshot struct {
 	MinLeaderSkinBps  uint16
 	MaxTvlQuote       *big.Int
 	MarketID          [32]byte
+	// QueuedRedeemShares are the shares waiting in the redeem queue.
+	QueuedRedeemShares *big.Int
 }
 
 // PoolReader reads StrategyPool views with eth_call.
@@ -46,6 +48,9 @@ func (r *PoolReader) Snapshot(ctx context.Context, pool common.Address, block *b
 		return snap, err
 	}
 	if snap.MaxTvlQuote, err = r.bigInt(ctx, pool, block, "maxTvlQuote"); err != nil {
+		return snap, err
+	}
+	if snap.QueuedRedeemShares, err = r.bigInt(ctx, pool, block, "queuedRedeemTotalShares"); err != nil {
 		return snap, err
 	}
 	out, err := r.view(ctx, pool, block, "leader")
