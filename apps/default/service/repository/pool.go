@@ -46,7 +46,7 @@ func (r *poolRepository) Upsert(ctx context.Context, p *models.Pool) error {
 
 func (r *poolRepository) GetByAddress(ctx context.Context, address string) (*models.Pool, error) {
 	var row models.Pool
-	err := r.Pool().DB(ctx, true).Where("address = ?", lowerAddr(address)).First(&row).Error
+	err := r.Pool().DB(ctx, true).Where("address = ? AND orphaned = false", lowerAddr(address)).First(&row).Error
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (r *poolRepository) GetByAddress(ctx context.Context, address string) (*mod
 
 func (r *poolRepository) GetByRoomRef(ctx context.Context, roomRef string) (*models.Pool, error) {
 	var row models.Pool
-	err := r.Pool().DB(ctx, true).Where("room_ref = ?", roomRef).First(&row).Error
+	err := r.Pool().DB(ctx, true).Where("room_ref = ? AND orphaned = false", roomRef).First(&row).Error
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func (r *poolRepository) GetByRoomRef(ctx context.Context, roomRef string) (*mod
 
 func (r *poolRepository) ListActive(ctx context.Context) ([]*models.Pool, error) {
 	var rows []*models.Pool
-	err := r.Pool().DB(ctx, true).Order("created_block ASC, address ASC").Find(&rows).Error
+	err := r.Pool().DB(ctx, true).Where("orphaned = false").Order("created_block ASC, address ASC").Find(&rows).Error
 	return rows, err
 }
 

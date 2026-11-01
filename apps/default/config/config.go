@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -47,6 +48,20 @@ type SocialTraderConfig struct {
 
 	// NavCardIntervalSeconds bounds pool_nav cards to one per pool per interval.
 	NavCardIntervalSeconds int `envDefault:"3600" env:"NAV_CARD_INTERVAL_SECONDS"`
+
+	// PublicOrigin is the origin clients reach the service at; it is the
+	// EIP-4361 domain and URI wallets sign over when linking.
+	PublicOrigin string `envDefault:"http://localhost:18081" env:"PUBLIC_ORIGIN"`
+}
+
+// SIWEOrigin returns the EIP-4361 domain (host) and URI (origin without a
+// trailing slash) derived from PublicOrigin.
+func (c *SocialTraderConfig) SIWEOrigin() (domain, uri string, err error) {
+	u, err := url.Parse(strings.TrimSpace(c.PublicOrigin))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", "", errors.New("PUBLIC_ORIGIN must be an absolute URL such as https://socialtrader.example")
+	}
+	return u.Host, u.Scheme + "://" + u.Host, nil
 }
 
 // Validate checks that the configuration is valid.
@@ -74,6 +89,9 @@ func (c *SocialTraderConfig) validateChain() []error {
 		errs = append(errs, errors.New("IndexerReorgDepth must be > 0"))
 	}
 	errs = append(errs, validatePositiveInt(c.NavCardIntervalSeconds, "NavCardIntervalSeconds"))
+	if _, _, err := c.SIWEOrigin(); err != nil {
+		errs = append(errs, err)
+	}
 	return errs
 }
 

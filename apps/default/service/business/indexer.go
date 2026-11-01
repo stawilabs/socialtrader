@@ -39,6 +39,20 @@ const (
 // being read; nothing from the batch is written and the next poll retries.
 var ErrChainMoved = errors.New("chain moved while scanning; batch discarded")
 
+// ErrReorgTooDeep is returned when no stored block within maxRewindFactor *
+// ReorgDepth of the cursor matches the chain any more: the index cannot be
+// repaired automatically and an operator must reset the cursor.
+var ErrReorgTooDeep = errors.New("reorg deeper than the rewind bound; cursor reset required")
+
+const (
+	// maxRewindFactor bounds how far below the cursor a rewind may walk.
+	maxRewindFactor = 10
+	// announceFactor bounds, in reorg depths behind the head, how old an
+	// event may be and still be announced as news (cards); older events are
+	// a backfill and are indexed silently.
+	announceFactor = 3
+)
+
 // Emitter emits in-process events; frame's events.Manager satisfies it.
 type Emitter interface {
 	Emit(ctx context.Context, name string, payload any) error
@@ -151,8 +165,10 @@ func (ix *Indexer) Poll(ctx context.Context) error {
 }
 
 // checkReorg compares the stored hash at the cursor with the chain. On a
-// mismatch it rewinds to reorgDepth blocks before the cursor and returns that
-// height to rescan from; otherwise cursor+1.
+// mismatch it walks back through the blocks rows were stored from until one
+// still matches the chain and rewinds to the block after it; with no stored
+// evidence it rewinds a full reorg depth. A mismatch older than
+// maxRewindFactor reorg depths is refused (ErrReorgTooDeep).
 func (ix *Indexer) checkReorg(ctx context.Context, cursor uint64, cursorHash string) (uint64, error) {
 	hdr, err := ix.header(ctx, new(big.Int).SetUint64(cursor))
 	if err != nil {
@@ -161,14 +177,48 @@ func (ix *Indexer) checkReorg(ctx context.Context, cursor uint64, cursorHash str
 	if hdr.Hash().Hex() == cursorHash {
 		return cursor + 1, nil
 	}
-	rewindTo := uint64(0)
-	if cursor > ix.cfg.ReorgDepth {
-		rewindTo = cursor - ix.cfg.ReorgDepth
+	rewindTo, err := ix.findRewindHeight(ctx, cursor)
+	if err != nil {
+		return 0, err
 	}
 	util.Log(ctx).WithFields(map[string]any{"cursor": cursor, "rewind_to": rewindTo}).
 		Warn("indexer -- block at cursor changed; rewinding")
 	if err = ix.rewind(ctx, rewindTo); err != nil {
 		return 0, err
+	}
+	return rewindTo, nil
+}
+
+// findRewindHeight returns the first block to rescan after a reorg at cursor.
+func (ix *Indexer) findRewindHeight(ctx context.Context, cursor uint64) (uint64, error) {
+	bound := uint64(0)
+	if span := maxRewindFactor * ix.cfg.ReorgDepth; cursor > span {
+		bound = cursor - span
+	}
+	stored, err := ix.repos.Store.StoredBlockHashes(ctx, cursor, int(maxRewindFactor*ix.cfg.ReorgDepth)+1)
+	if err != nil {
+		return 0, fmt.Errorf("stored block hashes: %w", err)
+	}
+	for _, sb := range stored {
+		if sb.Block < bound {
+			return 0, fmt.Errorf("%w: cursor %d, oldest unmatched %d", ErrReorgTooDeep, cursor, sb.Block)
+		}
+		hdr, herr := ix.header(ctx, new(big.Int).SetUint64(sb.Block))
+		if herr != nil {
+			return 0, herr
+		}
+		if hdr.Hash().Hex() == sb.Hash {
+			return sb.Block + 1, nil
+		}
+	}
+	// Nothing stored below the cursor still matches, or nothing is stored
+	// there at all: the whole window is rescanned.
+	rewindTo := uint64(0)
+	if cursor > ix.cfg.ReorgDepth {
+		rewindTo = cursor - ix.cfg.ReorgDepth
+	}
+	if len(stored) > 0 && rewindTo > stored[len(stored)-1].Block {
+		rewindTo = stored[len(stored)-1].Block
 	}
 	return rewindTo, nil
 }
@@ -199,7 +249,7 @@ func (ix *Indexer) rewind(ctx context.Context, rewindTo uint64) error {
 		}
 		for name, del := range map[string]func(context.Context, uint64) error{
 			"pool_events": w.DeleteEventsFrom, "nav_snapshots": w.DeleteNavsFrom, "fills": w.DeleteFillsFrom,
-			"pools": w.DeletePoolsCreatedFrom, "pool_memberships": w.DeleteMembershipsFrom,
+			"pools": w.OrphanPoolsCreatedFrom, "pool_memberships": w.DeleteMembershipsFrom,
 		} {
 			if err = del(ctx, rewindTo); err != nil {
 				return fmt.Errorf("rewind %s from %d: %w", name, rewindTo, err)
@@ -256,7 +306,7 @@ func (ix *Indexer) rewindState(
 			return nil, nil, fmt.Errorf("rewind: load pool %s: %w", addr, perr)
 		}
 		if pool.CreatedBlock >= rewindTo {
-			continue // deleted below; re-indexed from PoolCreated
+			continue // orphaned below; re-indexed from PoolCreated if the chain still has it
 		}
 		snap, serr := ix.pools.Snapshot(ctx, common.HexToAddress(addr), at)
 		if serr != nil {
@@ -359,9 +409,19 @@ func (ix *Indexer) indexRange(ctx context.Context, start, end, head uint64, head
 		return err
 	}
 	for _, e := range emitted {
-		ix.emit(ctx, e)
+		if ix.isNews(e.Block, head) {
+			ix.emit(ctx, e)
+		}
 	}
 	return nil
+}
+
+// isNews reports whether an event at block is recent enough to announce:
+// within announceFactor reorg depths of the head. Older events are a
+// backfill, indexed silently so a fresh deployment does not post a card per
+// historical event.
+func (ix *Indexer) isNews(block, head uint64) bool {
+	return block+announceFactor*ix.cfg.ReorgDepth >= head
 }
 
 // verify checks that the blocks the batch was read from are still the chain's

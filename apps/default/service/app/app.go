@@ -14,13 +14,16 @@ import (
 	"buf.build/gen/go/stawi/socialtrader/connectrpc/go/v2/socialtrader/v1/socialtraderv1connect"
 	socialtraderv1 "buf.build/gen/go/stawi/socialtrader/protocolbuffers/go/socialtrader/v1"
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/otelconnect"
 	acommon "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/permissions"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
 	connectInterceptors "github.com/pitabwire/frame/v3/security/interceptors/connect"
+	"github.com/pitabwire/frame/v3/tenancy"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -117,12 +120,15 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 		pools.SetCreator(deps.Creator)
 	}
 
-	links := business.NewLinkService(business.LinkDeps{Links: linkRepo, Nonces: nonceRepo},
-		cfg.Name(), "https://"+cfg.Name(), cfg.ChainID)
+	siweDomain, siweURI, err := cfg.SIWEOrigin()
+	if err != nil {
+		return nil, err
+	}
+	links := business.NewLinkService(business.LinkDeps{Links: linkRepo, Nonces: nonceRepo}, siweDomain, siweURI, cfg.ChainID)
 
 	cards := business.NewCards(poolRepo, pools, deps.Chat, time.Duration(cfg.NavCardIntervalSeconds)*time.Second)
 	link := business.NewChatLink(business.ChatLinkDeps{
-		Facts: factRepo, Pools: poolRepo, Links: linkRepo, PoolService: pools, Poster: deps.Chat,
+		Facts: factRepo, Pools: poolRepo, PoolService: pools, Poster: deps.Chat,
 	})
 
 	indexer := business.NewIndexer(deps.Backend, business.IndexerConfig{
@@ -250,20 +256,16 @@ func connectHandler(ctx context.Context, svc *frame.Service, d connectDeps) (htt
 	functionAccessInterceptor := connectInterceptors.NewFunctionAccessInterceptor(
 		authorizer.NewFunctionChecker(auth, namespace), procMap)
 
-	// frame's DefaultList is the only tracer (otelconnect first); the error
-	// interceptor is last, closest to the handler, so everything outside it
-	// sees the error the client receives. Public procedures (reads and
-	// prepares, where the wallet signature is the authority) skip the
-	// tenancy and permission checks; a presented token is still verified.
-	interceptors, err := connectInterceptors.DefaultList(
-		ctx, securityMan.GetAuthenticator(ctx),
+	// Public procedures (reads and prepares, where the wallet signature is
+	// the authority) skip the tenancy and permission checks; a presented
+	// token is still verified.
+	interceptors, err := buildInterceptors(securityMan.GetAuthenticator(ctx), public,
 		skipForPublic(public, tenancyAccessInterceptor),
 		skipForPublic(public, functionAccessInterceptor),
 		connectserver.ErrorInterceptor())
 	if err != nil {
 		return nil, fmt.Errorf("interceptors: %w", err)
 	}
-	interceptors = withPublicAuth(interceptors, public)
 
 	server := connect.NewServer(interceptors...)
 	socialtraderv1connect.RegisterMarketServiceHandler(server, handlers.NewMarketsServer(d.markets, d.trading))
@@ -291,32 +293,40 @@ func skipForPublic(public map[string]bool, inner connect.ServerInterceptor) conn
 	}
 }
 
-// withPublicAuth wraps frame's authentication interceptor (and the claims
-// binder that follows it) so a public procedure called without an
+// buildInterceptors is frame's DefaultList (otelconnect first, then
+// validation, authentication and the tenancy claims binder) built here so
+// the authentication and claims stages are known by construction rather than
+// by position: both are wrapped so a public procedure called without an
 // Authorization header proceeds anonymously, while any presented token is
-// still authenticated. The list from DefaultList is: otel, validation,
-// auth, claims, then the extras.
-func withPublicAuth(list []connect.ServerInterceptor, public map[string]bool) []connect.ServerInterceptor {
-	const authIndex, claimsIndex = 2, 3
-	if len(list) <= claimsIndex {
-		return list
+// still authenticated. extras follow, the error interceptor last.
+func buildInterceptors(
+	authn security.Authenticator, public map[string]bool, extras ...connect.ServerInterceptor,
+) ([]connect.ServerInterceptor, error) {
+	otel, err := otelconnect.NewServerInterceptor()
+	if err != nil {
+		return nil, err
 	}
-	wrap := func(inner connect.ServerInterceptor) connect.ServerInterceptor {
-		return func(next connect.ServerFunc) connect.ServerFunc {
-			guarded := inner(next)
-			return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-				if public[spec.Procedure] {
-					if info, ok := connect.CallInfoForServerContext(ctx); ok && info.RequestHeader().Get("Authorization") == "" {
-						return next(ctx, spec, stream)
-					}
+	list := []connect.ServerInterceptor{
+		otel,
+		connectInterceptors.NewValidationInterceptor(),
+		anonymousForPublic(public, connectInterceptors.NewAuthInterceptor(authn)),
+		anonymousForPublic(public, tenancy.NewClaimsInterceptor()),
+	}
+	return append(list, extras...), nil
+}
+
+// anonymousForPublic bypasses inner for a public procedure called without an
+// Authorization header; everything else goes through inner.
+func anonymousForPublic(public map[string]bool, inner connect.ServerInterceptor) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		guarded := inner(next)
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			if public[spec.Procedure] {
+				if info, ok := connect.CallInfoForServerContext(ctx); ok && info.RequestHeader().Get("Authorization") == "" {
+					return next(ctx, spec, stream)
 				}
-				return guarded(ctx, spec, stream)
 			}
+			return guarded(ctx, spec, stream)
 		}
 	}
-	out := make([]connect.ServerInterceptor, len(list))
-	copy(out, list)
-	out[authIndex] = wrap(list[authIndex])
-	out[claimsIndex] = wrap(list[claimsIndex])
-	return out
 }

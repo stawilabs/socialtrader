@@ -117,10 +117,16 @@ func (s *PoolEventRepositoryTestSuite) TestNavSnapshot_SeriesIsOrderedAndBounded
 				NavPerShare: "1", Nav: "1", TotalShares: "1", At: time.Now(),
 			}))
 		}
+		// Series is the latest window at or after fromBlock, in block order.
 		series, err := navs.Series(ctx, "0xpool", 15, 1)
 		require.NoError(t, err)
 		require.Len(t, series, 1)
+		require.Equal(t, uint64(30), series[0].Block, "a limit keeps the latest snapshots, not the oldest")
+		series, err = navs.Series(ctx, "0xpool", 15, 5)
+		require.NoError(t, err)
+		require.Len(t, series, 2)
 		require.Equal(t, uint64(20), series[0].Block)
+		require.Equal(t, uint64(30), series[1].Block)
 
 		latest, err := navs.Latest(ctx, "0xpool")
 		require.NoError(t, err)

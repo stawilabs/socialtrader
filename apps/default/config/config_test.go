@@ -19,6 +19,11 @@ func TestConfig_DefaultsAreLocal(t *testing.T) {
 	require.Equal(t, "chat.room.event.published", cfg.QueueChatRoomEventsName)
 	require.Equal(t, "mem://chat.room.event.published", cfg.QueueChatRoomEventsURI)
 	require.Equal(t, 3600, cfg.NavCardIntervalSeconds)
+	require.Equal(t, "http://localhost:18081", cfg.PublicOrigin)
+	domain, uri, err := cfg.SIWEOrigin()
+	require.NoError(t, err)
+	require.Equal(t, "localhost:18081", domain)
+	require.Equal(t, "http://localhost:18081", uri)
 	require.NoError(t, cfg.Validate(), "local defaults validate")
 }
 
@@ -32,6 +37,22 @@ func TestConfig_ValidateRejectsMemQueueWhenDeployed(t *testing.T) {
 	err = cfg.Validate()
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "QUEUE_CHAT_ROOM_EVENTS_URI")
+}
+
+func TestConfig_PublicOriginMustBeAnAbsoluteURL(t *testing.T) {
+	cfg, err := frconfig.FromEnv[config.SocialTraderConfig]()
+	require.NoError(t, err)
+	cfg.PublicOrigin = "socialtrader.stawi.org"
+	err = cfg.Validate()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "PUBLIC_ORIGIN")
+
+	cfg.PublicOrigin = "https://socialtrader.stawi.org/"
+	require.NoError(t, cfg.Validate())
+	domain, uri, err := cfg.SIWEOrigin()
+	require.NoError(t, err)
+	require.Equal(t, "socialtrader.stawi.org", domain)
+	require.Equal(t, "https://socialtrader.stawi.org", uri, "no trailing slash in the SIWE URI")
 }
 
 func TestConfig_ValidateRequiresChatURIWhenDeployed(t *testing.T) {

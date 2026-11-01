@@ -69,6 +69,7 @@ func (s *CardsTestSuite) TestCards_FillCardFromLeaderOrder() {
 		ctx, svc := s.CreateService(t, dep)
 		workMan, dbPool := s.GetRepoDeps(ctx, svc)
 		pf := newPoolFixture(t, ctx, dbPool, workMan)
+		pf.head.block = 20
 		pf.seedPool(t, 5)
 		fake := chat.NewFake()
 		cards := business.NewCards(pf.repos.Pools, pf.svc, fake, time.Hour)
@@ -121,5 +122,25 @@ func (s *CardsTestSuite) TestCards_SkipUnverifiedRoom() {
 		require.NoError(t, cards.PostFill(ctx, &models.PoolEvent{PoolAddress: poolAddr.Hex(),
 			Kind: models.PoolEventLeaderOrder, Payload: data.JSONMap{"price": "1", "baseAmount": "1"}}))
 		require.Empty(t, fake.Posts(), "no card reaches a room whose binding was never verified")
+	})
+}
+
+func (s *CardsTestSuite) TestCards_SkipsStaleFill() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		pf := newPoolFixture(t, ctx, dbPool, workMan)
+		pf.head.block = 500
+		pf.seedPool(t, 5)
+		fake := chat.NewFake()
+		cards := business.NewCards(pf.repos.Pools, pf.svc, fake, time.Hour)
+		old := &models.PoolEvent{PoolAddress: poolAddr.Hex(), Kind: models.PoolEventLeaderOrder, Block: 7,
+			TxHash: "0xold", Payload: data.JSONMap{"isBid": true, "price": "1", "baseAmount": "1"}}
+		require.NoError(t, cards.PostFill(ctx, old))
+		require.Empty(t, fake.Posts(), "a fill older than 3*ReorgDepth blocks is history, not news")
+		recent := &models.PoolEvent{PoolAddress: poolAddr.Hex(), Kind: models.PoolEventLeaderOrder, Block: 495,
+			TxHash: "0xnew", Payload: data.JSONMap{"isBid": true, "price": "1", "baseAmount": "1"}}
+		require.NoError(t, cards.PostFill(ctx, recent))
+		require.Len(t, fake.Posts(), 1)
 	})
 }

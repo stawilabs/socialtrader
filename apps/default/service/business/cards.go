@@ -93,6 +93,11 @@ func (c *Cards) PostFill(ctx context.Context, event *models.PoolEvent) error {
 		util.Log(ctx).WithField("pool", pool.Address).Debug("cards -- room binding unverified; fill card skipped")
 		return nil
 	}
+	if !c.svc.IsRecent(ctx, event.Block) {
+		util.Log(ctx).WithFields(map[string]any{"pool": pool.Address, "block": event.Block}).
+			Debug("cards -- fill is history, not news; card skipped")
+		return nil
+	}
 	return c.poster.PostCard(ctx, pool.RoomRef, FillCard(pool, event))
 }
 

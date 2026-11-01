@@ -46,7 +46,7 @@ func (s *ChatLinkTestSuite) fixture(t *testing.T, dep *definition.DependencyOpti
 	fake := chat.NewFake()
 	facts := repository.NewChatFactRepository(ctx, dbPool, workMan)
 	link := business.NewChatLink(business.ChatLinkDeps{
-		Facts: facts, Pools: pf.repos.Pools, Links: pf.repos.Links, PoolService: pf.svc, Poster: fake,
+		Facts: facts, Pools: pf.repos.Pools, PoolService: pf.svc, Poster: fake,
 	})
 	return &chatLinkFixture{ctx: ctx, fake: fake, facts: facts, links: pf.repos.Links, pools: pf, link: link}
 }
@@ -100,18 +100,22 @@ func (s *ChatLinkTestSuite) TestChatLink_MemberAddedPostsJoinPrompt() {
 	})
 }
 
-func (s *ChatLinkTestSuite) TestChatLink_MemberAddedSkipsExistingShareholder() {
+func (s *ChatLinkTestSuite) TestChatLink_MemberAddedCardIsNeutralToHoldings() {
 	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
 		f := s.fixture(t, dep)
-		profile := util.IDString()
-		_, err := f.links.Link(f.ctx, profile, memberAddr.Hex())
+		holder, stranger := util.IDString(), util.IDString()
+		_, err := f.links.Link(f.ctx, holder, memberAddr.Hex())
 		require.NoError(t, err)
 		require.NoError(t, f.pools.repos.Memberships.Upsert(f.ctx, &models.PoolMembership{PoolAddress: poolAddr.Hex(),
 			Wallet: memberAddr.Hex(), Shares: "10", QueuedShares: "0", CostBasisQuote: "10", LastBlock: 5}))
-		f.fake.SetProfiles(roomID, map[string]string{"sub-a": profile})
+		f.fake.SetProfiles(roomID, map[string]string{"sub-holder": holder, "sub-stranger": stranger})
 
-		require.NoError(t, f.link.Handle(f.ctx, memberFact("ev-2", poolAddr.Hex(), "ROOM_CHANGE_ACTION_MEMBER_ADDED", "sub-a")))
-		require.Empty(t, f.fake.Posts(), "a wallet that already holds shares is not prompted to join")
+		require.NoError(t, f.link.Handle(f.ctx, memberFact("ev-2", poolAddr.Hex(), "ROOM_CHANGE_ACTION_MEMBER_ADDED",
+			"sub-holder", "sub-stranger")))
+		posts := f.fake.Posts()
+		require.Len(t, posts, 2, "the same prompt is posted for every added member, whatever they hold")
+		require.Equal(t, posts[0].Card, posts[1].Card, "card presence or content never reveals holdings")
+		require.Empty(t, f.fake.ResolveCalls(), "no per-member lookup is needed for a neutral card")
 	})
 }
 
@@ -153,7 +157,7 @@ func (s *ChatLinkTestSuite) TestChatLink_UnknownPoolIsDropped() {
 	})
 }
 
-func (s *ChatLinkTestSuite) TestChatLink_MemberRemovedOnlyForShareholders() {
+func (s *ChatLinkTestSuite) TestChatLink_MemberRemovedCardIsNeutralToHoldings() {
 	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
 		f := s.fixture(t, dep)
 		holder, empty := util.IDString(), util.IDString()
@@ -169,12 +173,15 @@ func (s *ChatLinkTestSuite) TestChatLink_MemberRemovedOnlyForShareholders() {
 		require.NoError(t, f.link.Handle(f.ctx, fact))
 
 		posts := f.fake.Posts()
-		require.Len(t, posts, 1, "only the wallet holding shares gets a leave prompt")
-		require.Equal(t, chat.KindPoolLeavePrompt, posts[0].Card.Kind)
-		require.Equal(t, "/v1/pools/"+poolAddr.Hex()+"/prepare-redeem", posts[0].Card.Fields["redeem_path"])
-		require.Equal(t, roomID, posts[0].Card.Fields["room_ref"])
-		require.NotContains(t, posts[0].Card.Fields, "shares", "holdings are never posted into the room")
-		require.NotContains(t, posts[0].Card.Fields, "value_quote")
+		require.Len(t, posts, 3, "every removed member gets the same leave prompt, whatever they hold")
+		for _, p := range posts {
+			require.Equal(t, chat.KindPoolLeavePrompt, p.Card.Kind)
+			require.Equal(t, "/v1/pools/"+poolAddr.Hex()+"/prepare-redeem", p.Card.Fields["redeem_path"])
+			require.Equal(t, roomID, p.Card.Fields["room_ref"])
+			require.NotContains(t, p.Card.Fields, "shares", "holdings are never posted into the room")
+			require.NotContains(t, p.Card.Fields, "value_quote")
+		}
+		require.Equal(t, posts[0].Card, posts[2].Card)
 	})
 }
 

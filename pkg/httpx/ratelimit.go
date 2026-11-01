@@ -3,6 +3,7 @@ package httpx
 import (
 	"container/list"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"net/http"
 	"strings"
@@ -16,6 +17,17 @@ import (
 // flood of new addresses cannot churn a throttled bucket out of the table.
 const evictionGrace = time.Second
 
+const (
+	// overflowShards is the fixed number of overflow buckets, chosen by a hash
+	// of the client's coarse prefix, so overflow state is bounded and one
+	// hostile prefix cannot starve every other overflowing client.
+	overflowShards = 256
+	// prefixCapDivisor bounds how much of the table one coarse prefix (/24
+	// IPv4, /48 IPv6) may hold: maxVisitors/prefixCapDivisor keys; beyond it
+	// the prefix is served from its overflow shard.
+	prefixCapDivisor = 16
+)
+
 // RateLimiter is a per-client token bucket keyed on the peer address (IPv4)
 // or its /64 prefix (IPv6), or on the client behind trusted proxies, with a
 // bounded visitor table.
@@ -28,14 +40,17 @@ type RateLimiter struct {
 	mu       sync.Mutex
 	visitors map[string]*list.Element
 	order    *list.List // least recently seen at the front
-	// overflow serves newcomers while the table is full of recently seen
-	// visitors: they share one bucket instead of each minting a fresh burst.
-	overflow *rate.Limiter
+	// perPrefix counts tabled keys per coarse prefix.
+	perPrefix map[string]int
+	// overflow serves clients the table will not take (full, or their prefix
+	// at its cap): one bucket per shard, sharded by coarse prefix.
+	overflow [overflowShards]*rate.Limiter
 	now      func() time.Time
 }
 
 type visitor struct {
 	key     string
+	prefix  string
 	limiter *rate.Limiter
 	seen    time.Time
 }
@@ -52,9 +67,30 @@ func NewRateLimiter(rps float64, burst int, trusted []*net.IPNet, maxVisitors in
 	}
 	return &RateLimiter{
 		rps: rate.Limit(rps), burst: burst, trusted: trusted, maxVisitors: maxVisitors,
-		visitors: map[string]*list.Element{}, order: list.New(),
-		overflow: rate.NewLimiter(rate.Limit(rps), burst), now: time.Now,
+		visitors: map[string]*list.Element{}, order: list.New(), perPrefix: map[string]int{}, now: time.Now,
 	}
+}
+
+// OverflowShards is the fixed number of overflow buckets.
+func (l *RateLimiter) OverflowShards() int { return overflowShards }
+
+// prefixCap is how many table entries one coarse prefix may hold.
+func (l *RateLimiter) prefixCap() int {
+	if c := l.maxVisitors / prefixCapDivisor; c > 0 {
+		return c
+	}
+	return 1
+}
+
+// overflowFor returns the overflow bucket of a coarse prefix.
+func (l *RateLimiter) overflowFor(prefix string) *rate.Limiter {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(prefix))
+	idx := h.Sum32() % overflowShards
+	if l.overflow[idx] == nil {
+		l.overflow[idx] = rate.NewLimiter(l.rps, l.burst)
+	}
+	return l.overflow[idx]
 }
 
 // SetClock replaces the clock (tests).
@@ -128,6 +164,31 @@ func clientKey(ip net.IP) string {
 	return (&net.IPNet{IP: masked, Mask: net.CIDRMask(64, 128)}).String()
 }
 
+// CoarsePrefix is the allocation a hostile party plausibly controls as a
+// whole: /24 for IPv4, /48 for IPv6. Table caps and overflow shards are per
+// coarse prefix. A key that is not an address is its own prefix.
+func CoarsePrefix(ip net.IP) string {
+	if ip == nil {
+		return ""
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return (&net.IPNet{IP: v4.Mask(net.CIDRMask(24, 32)), Mask: net.CIDRMask(24, 32)}).String()
+	}
+	return (&net.IPNet{IP: ip.Mask(net.CIDRMask(48, 128)), Mask: net.CIDRMask(48, 128)}).String()
+}
+
+// coarsePrefixOfKey derives the coarse prefix from a client key.
+func coarsePrefixOfKey(key string) string {
+	host := key
+	if i := strings.Index(key, "/"); i >= 0 {
+		host = key[:i]
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return CoarsePrefix(ip)
+	}
+	return key
+}
+
 func (l *RateLimiter) isTrusted(ip net.IP) bool {
 	for _, n := range l.trusted {
 		if n.Contains(ip) {
@@ -143,6 +204,12 @@ func (l *RateLimiter) allow(key string) bool {
 	now := l.now()
 	el, ok := l.visitors[key]
 	if !ok {
+		prefix := coarsePrefixOfKey(key)
+		if l.perPrefix[prefix] >= l.prefixCap() {
+			// One coarse prefix may not fill the table: at its cap it is
+			// served from its own overflow shard.
+			return l.overflowFor(prefix).Allow()
+		}
 		// Evict the least recently seen, but never a visitor seen within the
 		// grace period: churned addresses may fill the table, they may not
 		// reset an active (possibly throttled) bucket.
@@ -151,21 +218,31 @@ func (l *RateLimiter) allow(key string) bool {
 			if oldest == nil || now.Sub(oldest.Value.(*visitor).seen) < evictionGrace {
 				break
 			}
-			delete(l.visitors, oldest.Value.(*visitor).key)
-			l.order.Remove(oldest)
+			l.remove(oldest)
 		}
 		if len(l.visitors) >= l.maxVisitors {
 			// The cap is a hard invariant: with nothing evictable the
-			// newcomer draws from the shared overflow bucket.
-			return l.overflow.Allow()
+			// newcomer draws from its prefix's overflow shard.
+			return l.overflowFor(prefix).Allow()
 		}
-		el = l.order.PushBack(&visitor{key: key, limiter: rate.NewLimiter(l.rps, l.burst), seen: now})
+		el = l.order.PushBack(&visitor{key: key, prefix: prefix, limiter: rate.NewLimiter(l.rps, l.burst), seen: now})
 		l.visitors[key] = el
+		l.perPrefix[prefix]++
 	} else {
 		el.Value.(*visitor).seen = now
 		l.order.MoveToBack(el)
 	}
 	return el.Value.(*visitor).limiter.Allow()
+}
+
+// remove drops a tabled visitor and its prefix count.
+func (l *RateLimiter) remove(el *list.Element) {
+	v := el.Value.(*visitor)
+	delete(l.visitors, v.key)
+	l.order.Remove(el)
+	if l.perPrefix[v.prefix]--; l.perPrefix[v.prefix] <= 0 {
+		delete(l.perPrefix, v.prefix)
+	}
 }
 
 // ParseCIDRs parses a comma-separated CIDR list; blanks are skipped.

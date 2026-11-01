@@ -36,7 +36,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOWORK=off \
     -o /drone ./apps/default/cmd/main.go
 
 # ---------- Final ----------
-FROM cgr.dev/chainguard/static:latest
+FROM cgr.dev/chainguard/static:latest@sha256:fc42af33e643f20d08baf03cddcc1c02ba57052dfb02edb0d79f3fc47bcea8d9
 # Add Maintainer Info
 LABEL maintainer="Bwire Peter <bwire517@gmail.com>"
 

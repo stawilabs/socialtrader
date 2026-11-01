@@ -20,7 +20,6 @@ import (
 type ChatLinkDeps struct {
 	Facts       repository.ChatFactRepository
 	Pools       repository.PoolRepository
-	Links       repository.WalletLinkRepository
 	PoolService *PoolService
 	Poster      chat.Poster
 }
@@ -126,66 +125,28 @@ func (l *ChatLink) resolvePool(ctx context.Context, fact RoomEventFact) (*models
 	return pool, nil
 }
 
+// memberAdded posts the same neutral join prompt for every added member.
+// Nothing about the member is looked up: whether a card appears, and what it
+// says, must never reveal whether a wallet is linked or holds shares.
 func (l *ChatLink) memberAdded(ctx context.Context, fact RoomEventFact, pool *models.Pool) error {
-	profiles, err := l.deps.Poster.ResolveProfiles(ctx, pool.RoomRef, fact.RoomChange.TargetSubscriptionIDs)
-	if err != nil {
-		return err
-	}
 	view, err := l.deps.PoolService.Get(ctx, pool.Address)
 	if err != nil {
 		return err
 	}
-	symbol := l.marketSymbol(ctx, pool)
-	for _, subID := range fact.RoomChange.TargetSubscriptionIDs {
-		profileID := profiles[subID]
-		if profileID == "" {
-			continue
-		}
-		link, lerr := l.deps.Links.GetByProfile(ctx, profileID)
-		if lerr != nil && !data.ErrorIsNoRows(lerr) {
-			return fmt.Errorf("load wallet link: %w", lerr)
-		}
-		if link != nil {
-			m, merr := l.deps.PoolService.Membership(ctx, pool.Address, link.Wallet)
-			if merr != nil {
-				return merr
-			}
-			if bigOrZero(m.Shares).Sign() > 0 {
-				continue // already committed; nothing to prompt
-			}
-		}
-		if err = l.deps.Poster.PostCard(ctx, pool.RoomRef, JoinPromptCard(view, symbol)); err != nil {
+	card := JoinPromptCard(view, l.marketSymbol(ctx, pool))
+	for range fact.RoomChange.TargetSubscriptionIDs {
+		if err = l.deps.Poster.PostCard(ctx, pool.RoomRef, card); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// memberRemoved posts the same neutral leave prompt for every removed member.
 func (l *ChatLink) memberRemoved(ctx context.Context, fact RoomEventFact, pool *models.Pool) error {
-	profiles, err := l.deps.Poster.ResolveProfiles(ctx, pool.RoomRef, fact.RoomChange.TargetSubscriptionIDs)
-	if err != nil {
-		return err
-	}
-	for _, subID := range fact.RoomChange.TargetSubscriptionIDs {
-		profileID := profiles[subID]
-		if profileID == "" {
-			continue
-		}
-		link, lerr := l.deps.Links.GetByProfile(ctx, profileID)
-		if lerr != nil {
-			if data.ErrorIsNoRows(lerr) {
-				continue
-			}
-			return fmt.Errorf("load wallet link: %w", lerr)
-		}
-		m, merr := l.deps.PoolService.Membership(ctx, pool.Address, link.Wallet)
-		if merr != nil {
-			return merr
-		}
-		if bigOrZero(m.Shares).Sign() == 0 {
-			continue
-		}
-		if err = l.deps.Poster.PostCard(ctx, pool.RoomRef, LeavePromptCard(pool)); err != nil {
+	card := LeavePromptCard(pool)
+	for range fact.RoomChange.TargetSubscriptionIDs {
+		if err := l.deps.Poster.PostCard(ctx, pool.RoomRef, card); err != nil {
 			return err
 		}
 	}

@@ -134,11 +134,17 @@ echo "    building service..."
 go build -o "$API_BIN" ./apps/default/cmd
 
 export DATABASE_URL
-export HTTP_PORT=":${API_PORT}" PORT=":1${API_PORT}"
+export HTTP_PORT=":${API_PORT}" PORT=":$((API_PORT + 1))"
 export RUN_SERVICE_SECURELY=false OTEL_TRACES_EXPORTER=none LOG_LEVEL="${LOG_LEVEL:-info}"
 export CHAIN_RPC_URL="$RPC" CHAIN_ID="$CHAIN" ADDRESSES_FILE="$ADDR_FILE"
-export INDEXER_POLL_SECONDS=1 INDEXER_REORG_DEPTH=2 CORS_ORIGINS="*"
+export INDEXER_POLL_SECONDS=1 INDEXER_REORG_DEPTH=2
+export CORS_ORIGINS="${CORS_ORIGINS:-http://localhost:3000}" PUBLIC_ORIGIN="$API"
 export DATABASE_MIGRATION_PATH="${ROOT}/apps/default/migrations/0001"
+# The service holds one key: anvil key 0, which DeployLP1 granted POOL_CREATOR_ROLE.
+KEY_FILE="${ROOT}/.bin/pool-creator.key"
+printf '%s\n' "$PK0" >"$KEY_FILE"
+chmod 600 "$KEY_FILE"
+export POOL_CREATOR_KEY_FILE="$KEY_FILE"
 
 echo "    running setup (migrations)..."
 "$API_BIN" setup >"${ROOT}/.api-setup.log" 2>&1 || { echo "FAIL: setup"; tail -40 "${ROOT}/.api-setup.log"; exit 1; }
@@ -162,7 +168,14 @@ curl -sf "$API/openapi.yaml" | grep -q "socialtrader.v1.PoolService/ListPools"
 curl -sf "$API/v1/agent" | grep -q quickstart
 curl -sf "$API/v1/agent/tools" | grep -q prepare_limit_order
 curl -sf "$API/v1/agent/playbook" | grep -q prepare_order
-curl -sf "$API/v1/system/capabilities" | grep -q socialtrader_create_pool
+curl -sf "$API/v1/system/capabilities" | grep -q '"socialtrader_create_pool":true'
+# CORS: the listed origin is reflected, any other gets no header and a refused preflight.
+curl -sf -D - -o /dev/null -H "Origin: $CORS_ORIGINS" "$API/v1/agent" | grep -qi "^access-control-allow-origin: $CORS_ORIGINS"
+if curl -sf -D - -o /dev/null -H "Origin: https://evil.example" "$API/v1/agent" | grep -qi "^access-control-allow-origin"; then
+  echo "FAIL: unlisted origin was allowed"; exit 1
+fi
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS -H "Origin: https://evil.example" "$API/socialtrader.v1.MarketService/ListMarkets")" == "403" ]]
+echo "    CORS allowlist enforced for $CORS_ORIGINS"
 rpc /socialtrader.v1.MarketService/ListMarkets '{}' | grep -q S_USDC
 rpc /socialtrader.v1.MarketService/GetBook '{"marketId":"S_USDC"}' | grep -q lastTradePrice
 rpc /socialtrader.v1.TradingService/GetSolvency '{}' | grep -q '"ok":true'
@@ -175,6 +188,14 @@ echo "    prepare OK (calldata targets the market's book)"
 
 echo "==> 6. Pool: create on chain, indexed by the service, member deposits"
 ROOM="room-e2e-$(date +%s)"
+# CreatePool through the service is enabled (the creator key is loaded) but
+# bound to a signed-in profile: an anonymous call is refused, never sent.
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/socialtrader.v1.PoolService/CreatePool" \
+  -H 'content-type: application/json' --data "{\"roomRef\":\"$ROOM\",\"marketId\":\"S_USDC\"}")
+[[ "$CODE" == "401" ]] || { echo "FAIL: anonymous CreatePool returned $CODE"; exit 1; }
+echo "    CreatePool enabled on the service and refused without a profile (401)"
+# The e2e has no identity provider or chat, so the pool itself is created
+# with the creator key through cast; the service indexes it.
 cast send "$POOL_FACTORY" "createPool(bytes32,address,uint16,uint16,uint256,string)" \
   "$MID" "$A0" 1000 0 100000000000 "$ROOM" --private-key "$PK0" --rpc-url "$RPC" >/dev/null
 POOL=$(cast call "$POOL_FACTORY" "poolByRoomRef(bytes32)(address)" "$(cast keccak "$ROOM")" --rpc-url "$RPC")

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"gorm.io/gorm"
@@ -15,7 +16,9 @@ import (
 // together.
 type IndexWriter interface {
 	UpsertPool(ctx context.Context, p *models.Pool) error
-	DeletePoolsCreatedFrom(ctx context.Context, block uint64) error
+	// OrphanPoolsCreatedFrom hides pools created at or after block instead of
+	// deleting them, so a verified room binding survives the re-index.
+	OrphanPoolsCreatedFrom(ctx context.Context, block uint64) error
 	UpsertMembership(ctx context.Context, m *models.PoolMembership) error
 	DeleteMembershipsFrom(ctx context.Context, block uint64) error
 	InsertEventIfNew(ctx context.Context, e *models.PoolEvent) (bool, error)
@@ -34,10 +37,19 @@ type IndexWriter interface {
 	MembershipsTouchedFrom(ctx context.Context, block uint64) ([]*models.PoolMembership, error)
 }
 
+// BlockHash is a block the indexer stored rows from and the hash it saw.
+type BlockHash struct {
+	Block uint64
+	Hash  string
+}
+
 // IndexStore runs the indexer's writes transactionally.
 type IndexStore interface {
 	// Transaction runs fn in one database transaction on the primary.
 	Transaction(ctx context.Context, fn func(ctx context.Context, w IndexWriter) error) error
+	// StoredBlockHashes lists, newest first, the blocks below `below` that
+	// events, snapshots or fills were stored from, with the hash they carried.
+	StoredBlockHashes(ctx context.Context, below uint64, limit int) ([]BlockHash, error)
 }
 
 type indexStore struct {
@@ -55,6 +67,16 @@ func (s *indexStore) Transaction(ctx context.Context, fn func(ctx context.Contex
 	})
 }
 
+func (s *indexStore) StoredBlockHashes(ctx context.Context, below uint64, limit int) ([]BlockHash, error) {
+	var rows []BlockHash
+	err := s.pool.DB(ctx, false).Raw(`SELECT block, block_hash AS hash FROM (
+			SELECT block, block_hash FROM pool_events WHERE block < ? AND deleted_at IS NULL
+			UNION SELECT block, block_hash FROM nav_snapshots WHERE block < ? AND deleted_at IS NULL
+			UNION SELECT block, block_hash FROM fills WHERE block < ? AND deleted_at IS NULL
+		) AS stored ORDER BY block DESC LIMIT ?`, below, below, below, limit).Scan(&rows).Error
+	return rows, err
+}
+
 // indexWriter is IndexWriter over one gorm transaction.
 type indexWriter struct {
 	db *gorm.DB
@@ -64,8 +86,9 @@ func (w *indexWriter) UpsertPool(ctx context.Context, p *models.Pool) error {
 	return upsertPool(ctx, w.db, p)
 }
 
-func (w *indexWriter) DeletePoolsCreatedFrom(_ context.Context, block uint64) error {
-	return w.db.Unscoped().Where("created_block >= ?", block).Delete(&models.Pool{}).Error
+func (w *indexWriter) OrphanPoolsCreatedFrom(_ context.Context, block uint64) error {
+	return w.db.Table("pools").Where("created_block >= ? AND orphaned = false", block).
+		Updates(map[string]any{"orphaned": true, colModifiedAt: time.Now()}).Error
 }
 
 func (w *indexWriter) UpsertMembership(ctx context.Context, m *models.PoolMembership) error {
@@ -123,10 +146,13 @@ func upsertPool(ctx context.Context, db *gorm.DB, p *models.Pool) error {
 	p.Address = lowerAddr(p.Address)
 	p.Leader = lowerAddr(p.Leader)
 	p.GenID(ctx)
+	// room_verified is deliberately not refreshed: only CreatePool sets it,
+	// and a pool re-indexed after a reorg keeps the binding it had.
 	return db.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "address"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"leader", "performance_fee_bps", "min_leader_skin_bps", "max_tvl_quote", "paused", colModifiedAt,
+			"market_id", "leader", "room_ref", "created_block", "orphaned",
+			"performance_fee_bps", "min_leader_skin_bps", "max_tvl_quote", "paused", colModifiedAt,
 		}),
 	}).Create(p).Error
 }

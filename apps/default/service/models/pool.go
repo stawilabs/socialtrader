@@ -25,6 +25,10 @@ type Pool struct {
 	// RoomRef after checking that the creator ran the room. Pools the indexer
 	// discovers on chain stay unverified and get no cards.
 	RoomVerified bool
+	// Orphaned is set when a reorg removed the pool's creation; the row is
+	// kept (so RoomVerified survives a re-index) but not served until the
+	// pool is seen on chain again.
+	Orphaned bool `gorm:"index"`
 	// LastNavCardAt is when the last pool_nav card was posted; the card
 	// poster bounds cards to one per NavCardIntervalSeconds.
 	LastNavCardAt *time.Time
