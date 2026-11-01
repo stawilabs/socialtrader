@@ -1,91 +1,30 @@
-# Platform integration (profile, auth, notifications, payments, chat)
+# Platform integration: the chat application
 
-SocialTrader **reuses** existing Stawi / Antinvestor capabilities instead of rebuilding them.
+SocialTrader reuses the `stawilabs/chat` application the same way the Stawi finance product does: a domain module inside the chat fork, a server-side binding between a room and a domain object, a durable membership fact, and service-posted cards. The chat fork lives on branch `feat/socialtrader` of `stawilabs/chat` (worktree `chat-socialtrader`).
 
-## Port pattern
+## Flows
 
-All integrations live behind interfaces in:
-
-```text
-services/api/internal/platform/ports.go
+```
+chat default service ──fact: chat.room.event.published (domain=socialtrader, group_id=pool)──► socialtrader service
+chat default service ◄──ChatService.SendEvent as service principal (pool cards)────────────── socialtrader service
 ```
 
-| Port | Purpose | Production target |
-|------|---------|-------------------|
-| `AuthPort` | Sessions, SIWE, OIDC | antinvestor auth + common interceptors |
-| `ProfilePort` | Handles, avatars, bios | antinvestor profile Connect |
-| `NotificationPort` | Fills, copy alerts | antinvestor notification |
-| `PaymentPort` | Fiat on-ramp only | payments / on-ramp provider |
-| `ChatPort` | Trader rooms / support | `github.com/stawilabs/chat` |
+1. **Binding.** A room owner sets `socialtrader.pool_id` when creating or updating a group room. The chat service calls the socialtrader `PoolService.GetPool` and `LinkService.GetLinkedWallet`, requires the caller's linked wallet to equal the pool leader, and only then writes a row in `socialtrader_room_bindings`. The row, never the metadata, is the source of truth; ownership is enforced in the write itself, and clearing the key unbinds (leader only).
+2. **Facts.** Member added or removed in a bound room publishes `chat.room.event.published` with `domain: socialtrader` and `group_id` = pool address. The socialtrader service consumes it idempotently by `event_id`, drops facts whose room is not the pool's verified `RoomRef`, and posts a join or leave prompt to that room.
+3. **Cards.** Cards are JSON-format text messages with a `socialtrader` discriminator (`pool_join_prompt`, `pool_leave_prompt`, `pool_nav`, `pool_fill`). The chat server refuses such bodies from members and stamps service-posted events; the app renders a card only when it was posted by the service and names the room's bound pool. Room cards never carry a member's holdings; the app fetches the viewer's own position through the authenticated API.
+4. **Pool creation.** `PoolService.CreatePool` verifies through the chat service that the caller is owner or admin of the room, then signs `PoolFactory.createPool` with the service's pool-creator key (the only key it holds; it can create pools and nothing else) and marks the pool `RoomVerified`.
+5. **Wallet link.** The app links a wallet to the profile with an EIP-4361 message bound to the profile id and a single-use nonce.
 
-LP-1.0 uses **Noop** implementations. Trading does not require them.
+## Chat fork surface
 
-## Consistency rules
+Backend: `service/socialtrader/` (clients), `business/socialtrader_rooms.go` (`WithSocialTrader` option, binding validation), `events/room_event_published.go` (second domain), `stawi_service_cards.go` (pool-card permission and binding check), OPL permits `socialtrader_card_post`, `socialtrader_room_bind`.
 
-1. **Do not put profile/auth logic in OrderBook contracts.**
-2. **Do not put chat messages on-chain** (cost + privacy).
-3. **Do not let PaymentPort touch AssetVault admin roles.**
-4. **Link wallets to profiles** off-chain (SIWE / `linkWallet` when ProfileRegistry ships).
-5. **On-chain verified PnL** is separate from **platform Verified badge** (KYC).
+Flutter: `ui/lib/features/socialtrader/` with the join sheet (once per room, zero shares only, explicit tap to sign), leave sheet, pool header chip, pool tab, leader sheet, trading settings (wallet link, default commitment), and card bubbles; plug points in the room screen, timeline, detail panel, router and event codec.
 
-## Auth flow (target)
+Config in the chat service: `SOCIALTRADER_SERVICE_URI`, its workload API target path, and the existing `QUEUE_ROOM_EVENT_PUBLISHED_*` queue. Config in the socialtrader service: `CHAT_SERVICE_URI`, `QUEUE_CHAT_ROOM_EVENTS_*`.
 
-```text
-Client → API (Authorization: Bearer …)
-       → AuthPort.AuthenticateRequest
-       → Identity{SubjectID, Wallet, TenantID}
-       → business layer (optional personalization)
-```
+## Known gaps
 
-Public market data remains unauthenticated. Prepare-tx does not require session (wallet signature is the auth).
-
-## Notifications (target)
-
-On fill (indexer):
-
-```text
-indexer → NATS chain.fill → notifier worker
-        → NotificationPort.Notify(user, template=fill, payload)
-```
-
-## Chat (target)
-
-```text
-ChatPort.EnsureTraderChannel(traderWallet, followerUserID)
-→ stawilabs/chat CreateRoom / channel
-```
-
-UI “Message trader” button calls API that uses ChatPort.
-
-## Payments (target)
-
-```text
-PaymentPort.CreateOnRampSession → redirect user → user receives USDC in wallet
-→ user deposit() into AssetVault
-```
-
-Never: payment provider deposits into protocol hot wallet as user custody.
-
-## Migrating from Noop → real
-
-1. Implement adapter in `internal/platform/adapters/` (e.g. `profile_connect.go`).
-2. Wire in `cmd/api/main.go` from env URLs (Frame service targets).
-3. Keep interfaces stable; add methods only when needed.
-4. Add integration tests with mocks of Connect clients; contract tests against sandbox.
-
-## API surface
-
-`GET /v1/platform/capabilities` reports which ports are live (`noop` vs `connect`).
-
-## Directory convention (future Frame monorepo)
-
-```text
-apps/default/service/
-  handlers/
-  business/
-  repository/
-  models/
-  platform/     # adapters
-```
-
-Current `services/api/internal/*` maps 1:1 to that layout for an easy lift into Frame blueprint.
+- Protos are vendored into both repos; a BSR push (`buf.build/stawi/socialtrader`) should replace that.
+- Mobile signing in the chat app is a read-only stub until WalletConnect is wired.
+- Fills shown in the chat Pool tab come from service-posted fill cards; a fills RPC is a follow-up.

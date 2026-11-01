@@ -1,73 +1,71 @@
 # SocialTrader
 
-Sonic-native **social trading exchange**: full on-chain spot CLOB, verified performance, multi-market factory, AI-friendly APIs, non-custodial vault.
+Trading groups on Sonic. A group is a chat room bound to an on-chain **StrategyPool**: members commit funds once and hold shares, the group leader trades the shared pool on a fully on-chain spot order book, and performance is read from on-chain NAV only.
 
-**Status:** [Production-ready for staging / testnet](docs/SHIP_READY.md) — operator isolation, correct fees, solvency metrics, on-chain leaderboard; mainnet after audit + timelock.
+**Status:** see [docs/SHIP_READY.md](docs/SHIP_READY.md). Not audited externally; testnet (Sonic, chain id 14601) and local Anvil only until then.
 
-## One-command proof (deploy + trade + fees + agent + marketing)
-
-```bash
-export PATH="$HOME/.foundry/bin:$PATH"
-bash scripts/e2e-revenue.sh
-```
-
-Then open:
-
-| Surface | URL |
-|---------|-----|
-| **Marketing** (Hugo, 1inch-style) | http://127.0.0.1:8080/www/ or `make website-serve` |
-| **Agent API** | http://127.0.0.1:8080/v1/agent |
-| **Health** | http://127.0.0.1:8080/healthz |
-| **Flutter app** | `cd apps/socialtrader && flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8080` |
-
-## Revenue
-
-- **0.10% taker fee** on fills → `FeeRouter` → treasury  
-- Automated check in `e2e-revenue.sh`  
-- Details: [docs/REVENUE.md](docs/REVENUE.md)
-
-## AI / agent trading
-
-```bash
-curl -s localhost:8080/v1/agent | jq .quickstart
-curl -s -X POST localhost:8080/v1/agent/orders/prepare \
-  -H 'content-type: application/json' \
-  -d '{"market":"S_USDC","side":"buy","type":"limit","price":"2000000","base_amount":"1000000000000000000"}'
-```
-
-Full guide: [docs/AGENT_API.md](docs/AGENT_API.md)
-
-## Repository
+## What is here
 
 | Path | Role |
 |------|------|
-| `contracts/` | Vault, CLOB, FeeRouter, MarketFactory |
-| `services/api/` | Go API (`cmd/api` — handlers → business → repository) |
-| `apps/socialtrader/` | Flutter UI (web / mobile / desktop) |
-| `website/` | Hugo marketing site (`make website` → `public/`) |
-| `docs/` | Architecture, multi-market, agent, deploy, revenue |
-| `scripts/` | `e2e-revenue.sh`, `dev-up.sh` |
+| `contracts/` | `AssetVault`, `OrderBook`, `FeeRouter`, `MarketFactory`, `MarketRegistry`, `FeatureGate`, `StrategyPool`, `PoolFactory` (Foundry) |
+| `apps/default/` | Go service on Frame v3: Connect RPC API, pool and fill indexer (Postgres), chat link, SIWE wallet links, pool creation |
+| `apps/socialtrader/` | Flutter terminal: browse groups, pool detail with join / redeem, leader order entry, direct trading, portfolio |
+| `proto/socialtrader/v1/` | API contract (`MarketService`, `PoolService`, `TradingService`, `LinkService`); Go generated into `gen/` |
+| `pkg/chain`, `pkg/httpx` | Read-only chain access and calldata preparation; CORS and rate limiting |
+| `scripts/e2e-revenue.sh` | Anvil → deploy → trade → fees → service → pool created, joined and indexed |
+| `website/` | Hugo marketing site |
+| `docs/` | Architecture, design, API, onboarding, governance, plans and specs |
 
-## Docs index
+The member experience lives in the chat application: the `stawilabs/chat` fork on branch `feat/socialtrader` adds a `socialtrader` module (room binding, pool cards, join and leave sheets, leader sheet, wallet link). See [docs/PLATFORM_INTEGRATION.md](docs/PLATFORM_INTEGRATION.md).
 
-| Doc | Topic |
-|-----|--------|
-| [SHIP_READY.md](docs/SHIP_READY.md) | **Can we deploy?** |
-| [DEPLOY_CHECKLIST.md](docs/DEPLOY_CHECKLIST.md) | Local → testnet → mainnet |
-| [AGENT_API.md](docs/AGENT_API.md) | AI order placement |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design |
-| [MULTI_MARKET.md](docs/MULTI_MARKET.md) | Add pairs |
-| [PLATFORM_INTEGRATION.md](docs/PLATFORM_INTEGRATION.md) | Auth, profile, chat, payments |
-| [REVENUE.md](docs/REVENUE.md) | Fees & treasury |
-| [ONBOARDING.md](docs/ONBOARDING.md) | Operator bootstrap |
-| [DESIGN.md](docs/DESIGN.md) | Full product design |
+## How a group works
+
+1. A leader creates a pool for a chat room (`PoolService.CreatePool`; the service's pool-creator key signs `PoolFactory.createPool`, nothing else).
+2. The room is bound to the pool server-side after the caller is verified as the pool leader. Membership changes publish a durable fact the service consumes.
+3. A new member sees a join card, commits an amount, and signs one transaction (`depositWithPermit`). They now hold pool shares.
+4. The leader trades through the pool; the pool is the trader on the order book. Gas does not depend on member count.
+5. Redeems pay from free quote or queue; after 24 hours anyone may sell inventory for queued redeems. A performance fee applies only above the pool's high-water mark.
+
+Non-custodial throughout: the service prepares calldata and the user's wallet signs. No key the service holds can move member funds.
+
+## Run it locally
+
+```bash
+export PATH="$HOME/.foundry/bin:$PATH"
+bash scripts/e2e-revenue.sh          # anvil + deploy + trade + Postgres + service + pool flow
+```
+
+Then:
+
+```bash
+curl -s localhost:18081/v1/agent | jq .
+curl -s -X POST localhost:18081/socialtrader.v1.PoolService/ListPools -H 'content-type: application/json' -d '{}'
+cd apps/socialtrader && flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:18081
+```
+
+Details: [docs/ONBOARDING.md](docs/ONBOARDING.md).
 
 ## Tests
 
 ```bash
-make ci                 # contracts + go race + openapi
-bash scripts/e2e-revenue.sh
+make ci          # forge fmt/test, golangci-lint, go test -race (testcontainers), govulncheck, OpenAPI, flutter analyze/test
+make e2e-revenue # end-to-end on Anvil
 ```
+
+## Docs
+
+| Doc | Topic |
+|-----|-------|
+| [SHIP_READY.md](docs/SHIP_READY.md) | Readiness verdict and conditions |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design |
+| [API.md](docs/API.md) | Connect procedures and agent discovery |
+| [ONBOARDING.md](docs/ONBOARDING.md) | Local and testnet setup |
+| [PLATFORM_INTEGRATION.md](docs/PLATFORM_INTEGRATION.md) | Chat module, facts, cards, wallet links |
+| [GOVERNANCE_AND_OPS.md](docs/GOVERNANCE_AND_OPS.md) | Roles, timelock, incident levers |
+| [REVENUE.md](docs/REVENUE.md) | Taker fee and pool performance fee |
+| [DESIGN.md](docs/DESIGN.md) | Original protocol and product design |
+| [superpowers/specs](docs/superpowers/specs/) | Group pool trading design (2026-11-01) |
 
 ## License
 

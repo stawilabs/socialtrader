@@ -1,126 +1,57 @@
-# Onboarding users (LP-1.0 MVP)
+# Onboarding
 
-This document is the **operator runbook** to go from empty machine → live trading UI that can onboard wallets and earn taker fees.
+## Prerequisites
 
-## What users can do today
+Foundry (`forge`, `anvil`, `cast`), Go (version in `go.mod`), Docker (Postgres via compose and testcontainers), Flutter stable, `buf` only if you change protos.
 
-1. Connect wallet (MetaMask → Anvil / Sonic)
-2. Mint mock USDC/wS (**local only** — mock faucet)
-3. Approve + deposit into `AssetVault`
-4. Place **limit** and **IOC** orders on **S/USDC** on-chain CLOB
-5. See order book + vault balances (free / reserved / claimable)
-6. Claim maker proceeds → free → withdraw
-7. Protocol earns **0.10% taker fee** on quote notional (treasury via `FeeRouter`)
-
-## Local MVP (5 minutes)
-
-### Prerequisites
-
-- Go 1.22+
-- Foundry (`forge`, `cast`, `anvil`)
-- Browser + MetaMask
-
-### Boot
+## One command
 
 ```bash
-export PATH="$HOME/.foundry/bin:$PATH:$HOME/code/flutter/bin"
-cd /path/to/socialtrader
+export PATH="$HOME/.foundry/bin:$PATH"
+bash scripts/e2e-revenue.sh
+```
 
-# Terminal A — anvil
-anvil --port 8545 --chain-id 31337
+The script starts Anvil if needed, deploys the stack with `POOL_CREATOR` set to the first Anvil account, trades once so fees accrue, starts Postgres from `deploy/compose/docker-compose.yml`, builds `apps/default`, runs its `setup` mode (migrations), starts it on `API_PORT` (default 18081), checks the agent and Connect surfaces, creates a pool with `cast`, deposits as a member, and asserts the service indexed all of it. It ends with `E2E REVENUE PATH PASSED`.
 
-# Terminal B — deploy
-cd contracts
-forge script script/DeployLP1.s.sol:DeployLP1 \
-  --rpc-url http://127.0.0.1:8545 \
-  --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 \
-  --broadcast -vv
-# Ensure contracts/deployments/local/addresses.json matches deploy logs
+## Run the service by hand
 
-# Terminal C — API
-cd services/api
-export RPC_URL=http://127.0.0.1:8545 CHAIN_ID=31337
-export ADDRESSES_FILE=../../contracts/deployments/local/addresses.json
-go run ./cmd/api
+```bash
+docker compose -f deploy/compose/docker-compose.yml up -d postgres
+export DATABASE_URL=postgres://socialtrader:socialtrader@127.0.0.1:5432/socialtrader
+export CHAIN_RPC_URL=http://127.0.0.1:8545 CHAIN_ID=31337
+export ADDRESSES_FILE=contracts/deployments/local/addresses.json
+export INDEXER_START_BLOCK=0
+go run ./apps/default/cmd setup    # migrations and permission registration
+go run ./apps/default/cmd          # serve
+```
 
-# Terminal D — Flutter UI (single codebase: web / mobile / desktop)
+Environment: `ADDRESSES_FILE`, `CHAIN_RPC_URL`, `CHAIN_ID`, `INDEXER_START_BLOCK`, `INDEXER_POLL_SECONDS`, `INDEXER_REORG_DEPTH`, `CORS_ORIGINS` (exact origins, or `*` alone), `TRUSTED_PROXY_CIDRS`, `QUEUE_CHAT_ROOM_EVENTS_NAME` / `QUEUE_CHAT_ROOM_EVENTS_URI` (`mem://` is refused in staging and production), `CHAT_SERVICE_URI`, `CHAT_SERVICE_WORKLOAD_API_TARGET_PATH`, `POOL_CREATOR_KEY_FILE` (empty disables `CreatePool`), `NAV_CARD_INTERVAL_SECONDS`. Frame's own database, OIDC and telemetry variables apply as well.
+
+## Terminal app
+
+```bash
 cd apps/socialtrader
-flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8080
-# also: -d linux | -d android | -d macos …
+flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:18081
 ```
 
-### MetaMask → Anvil
+Web signs with an injected wallet (MetaMask). Mobile and desktop are read-only until WalletConnect lands.
 
-- Network: RPC `http://127.0.0.1:8545`, chain id `31337`, symbol `ETH`
-- Import anvil account #0 private key:  
-  `0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80`
-
-### First trade flow (Flutter UI — Invo-style)
-
-1. **Discover** — live S/USDC ticker + trader cards  
-2. **Connect** (web: MetaMask; mobile/desktop: address for portfolio until WC)  
-3. **Portfolio** — Mint → Approve → Deposit  
-4. **Trade** — Limit / IOC on the on-chain book  
-5. **Claim** claimable USDC after fills  
-6. **Feed** — gated until `social` flag (same app)
-
-### First trade flow (CLI)
-
-See smoke path used in CI development — deposit + `placeLimit` via `cast` against deployed `OrderBook`.
-
-## Making money (protocol revenue)
-
-| Source | LP-1.0 |
-|--------|--------|
-| Taker fee | **10 bps** of quote notional (configurable, hard-capped) |
-| Maker fee | 0 bps default |
-| Withdrawal | `FeeRouter.withdrawProtocolFees(token, amount)` → treasury |
-| Sonic FeeM | Register contracts later for gas rebate (optional) |
-
-Fees accumulate in `AssetVault.protocolFees` and are pulled by FeeRouter (role `FEE_CLAIMER_ROLE`).
-
-## Security posture (MVP)
-
-- Non-custodial: users sign txs; API only suggests calldata
-- Three-bucket vault solvency invariants tested
-- Open-order caps, min notional, lot size, STP
-- Market pause + deposit/withdraw pause
-- TVL caps configurable per token
-- Extension stubs return 501 (social/copy) until enabled
-
-## What is intentionally not live yet
-
-- Social feed / follow
-- StrategyPool copy trading
-- Production USDC/wS (use env `DEPLOY_MOCKS=false` + real addresses)
-- Sonic mainnet deploy scripts with multisig (use same DeployLP1 with env vars)
-- Full indexer persistence (API reads chain live via eth_call)
-
-## Sonic testnet / mainnet-beta
+## Sonic testnet (chain id 14601)
 
 ```bash
-export DEPLOY_MOCKS=false
-export USDC=0x...
-export WS=0x...
-export ADMIN=0x...
-export TREASURY=0x...
-export TVL_CAP_USDC=100000000000   # 100k USDC 6 dec example
-forge script script/DeployLP1.s.sol:DeployLP1 --rpc-url $SONIC_RPC --broadcast --private-key $PK
+export RPC_URL=https://rpc.testnet.soniclabs.com
+export PRIVATE_KEY=0x…  ADMIN=0x…  TREASURY=0x…  PAUSER=0x…  POOL_CREATOR=0x…
+export DEPLOY_MOCKS=true            # mock USDC/wS until canonical tokens exist on testnet
+cd contracts && forge script script/DeployLP1.s.sol:DeployLP1 --rpc-url $RPC_URL --private-key $PRIVATE_KEY --broadcast -vv
 ```
 
-Then point API `RPC_URL` + `ADDRESSES_FILE` at that deployment. Keep **TVL caps low** until audit.
+Write the printed addresses to an `addresses.json` (same shape as the local one) and point `ADDRESSES_FILE` at it. For production shape add `USE_TIMELOCK=true`: every admin role moves to a self-administered `TimelockController` and the deployer keeps only the proposer role.
 
-## Tests before any public onboard
+## Tests
 
 ```bash
-make ci                 # contracts + go race + openapi
-forge test              # 55+ tests including MarketE2E + vault invariants
+make ci                                  # everything CI runs
+cd contracts && forge test               # 147 tests incl. vault and pool invariants
+go test ./... -race -count=1 -p 1        # needs Docker
+cd apps/socialtrader && flutter test
 ```
-
-## Support checklist
-
-- [ ] Pause matching drill: `MarketRegistry.setMatchingPaused`
-- [ ] TVL cap set
-- [ ] Treasury address correct
-- [ ] Seed liquidity (place asks/bids from ops wallet)
-- [ ] Status page / in-app degraded banner (system/status)

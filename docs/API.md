@@ -1,84 +1,50 @@
-# Public HTTP API (`/v1`)
+# API
 
-Version **v1 is additive-only**. Clients must ignore unknown fields.
+The service speaks the Connect protocol. Every procedure is `POST /socialtrader.v1.<Service>/<Method>` with a JSON body (`Content-Type: application/json`); responses use protojson lowerCamelCase. Errors are `{"code": "...", "message": "..."}` with the Connect code. The OpenAPI document is served at `GET /openapi.yaml`.
 
-Base URL example: `http://127.0.0.1:8080`
+Source of truth: `proto/socialtrader/v1/*.proto`.
 
-## System
+## Procedures
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| GET | `/healthz` | no | Liveness |
-| GET | `/readyz` | no | Readiness (requires live RPC) |
-| GET | `/metrics` | no | Prometheus text metrics |
-| GET | `/v1/system/status` | no | Chain/indexer heads, degraded, version |
-| GET | `/v1/system/solvency` | no | Vault held ≥ liability per token |
-| GET | `/v1/system/flags` | no | UX feature flags |
-| GET | `/v1/system/capabilities` | no | Markets list summary |
-| GET | `/v1/system/addresses` | no | Deploy address book |
-| GET | `/v1/platform/capabilities` | no | Auth/profile/chat/payment port status |
-| GET | `/v1/leaderboard` | no | On-chain fill ranks + verification_tier |
-| GET | `/v1/fills/recent` | no | Recent OrderMatched fills |
-| GET | `/v1/profiles/{wallet}` | no | Profile (skeleton if unset) |
-| POST | `/v1/profiles` | no | Upsert local profile cache |
+| Service | Method | Auth | Purpose |
+|---------|--------|------|---------|
+| MarketService | ListMarkets | public | Market catalog |
+| MarketService | GetBook | public | Top of book with `asOfBlock` |
+| PoolService | ListPools, GetPool | public | Pools with NAV, shares, members, tier |
+| PoolService | GetMembership | public | A wallet's shares, share bps, value, queued shares, redeem preview |
+| PoolService | GetPoolPerformance | public | NAV series, return bps, max drawdown bps, `tier`, `formulaVersion` |
+| PoolService | PreparePoolDeposit, PreparePoolRedeem | public | Calldata for the wallet to sign (deposit supports EIP-2612 permit) |
+| PoolService | PrepareLeaderOrder | public | `KIND_LIMIT`, `KIND_IOC`, `KIND_CANCEL`, `KIND_CLAIM`, `KIND_SELL_FOR_REDEEMS`, `KIND_SETTLE_QUEUE`; the contract enforces `onlyLeader` |
+| PoolService | CreatePool | authenticated | Creates a pool for a chat room after verifying the caller is owner or admin of that room; leader is the caller's linked wallet |
+| TradingService | PrepareTx | public | Direct trading intents: approve, deposit, withdraw, claim_to_free, place_limit, place_ioc, cancel (mint on local chains only) |
+| TradingService | GetPortfolio | public | Vault balances per token |
+| TradingService | GetSolvency | public | Vault held vs owed per token |
+| LinkService | IssueNonce | authenticated | EIP-4361 message bound to the caller's profile and wallet |
+| LinkService | LinkWallet | authenticated | Verifies the signature and single-use nonce, links the wallet |
+| LinkService | GetLinkedWallet | authenticated | The caller's linked wallet |
 
-## Markets (multi-market)
+"Public" procedures accept anonymous calls because a prepared transaction is useless without the user's signature. A presented bearer token is always verified.
 
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/v1/markets` | All active markets |
-| GET | `/v1/markets/{id}` | Market metadata (fees, decimals, risk label) |
-| GET | `/v1/markets/{id}/book` | Top of book for that OrderBook |
+## Tiers
 
-## Portfolio & trading
+`tier` is `indexed` or `finalized`. A value is `finalized` only when its block is at least `INDEXER_REORG_DEPTH` (default 10) behind the chain head. Clients must not show a green verified marker on `indexed` data.
 
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/v1/portfolio/{address}` | Vault free/reserved/claimable by symbol |
-| POST | `/v1/tx/prepare` | Build calldata (non-custodial) |
+## Agent discovery
 
-### Prepare body
+| Path | Content |
+|------|---------|
+| `GET /v1/agent` | Chain id, version, network, markets, `capabilities`, and the procedures above |
+| `GET /v1/agent/tools` | Function schemas for agent frameworks |
+| `GET /v1/agent/playbook` | Step-by-step order flow |
+| `GET /v1/system/capabilities` | `capabilities.socialtrader_create_pool` and the live market ids |
+| `GET /healthz`, `GET /readyz` | Liveness; readiness requires Postgres and the chain RPC |
 
-```json
-{
-  "intent": "place_limit",
-  "params": {
-    "market": "S_USDC",
-    "side": "buy",
-    "price": "2000000",
-    "base_amount": "1000000000000000000"
-  }
-}
+## Example
+
+```bash
+curl -s -X POST http://127.0.0.1:18081/socialtrader.v1.PoolService/PreparePoolDeposit \
+  -H 'content-type: application/json' \
+  -d '{"pool":"0x…","assets":"250000000","receiver":"0x…"}'
 ```
 
-Intents: `approve`, `deposit`, `withdraw`, `claim_to_free`, `place_limit`, `place_ioc`, `cancel`, `mint` (local mocks only).
-
-## Stubs (501 FEATURE_DISABLED until flags on)
-
-- `/v1/social/feed`
-- `/v1/copy/*`
-- `/v1/referrals/*`
-
-## Ops notes
-
-- Book RPC failures return **502/503**, never an empty success snapshot.
-- POST prepare endpoints are **rate-limited** per IP (`RATE_LIMIT_RPS`, default 30).
-- Request bodies capped at 1 MiB.
-- Set `CORS_ORIGINS` in production (default `*`).
-
-## Error shape
-
-```json
-{
-  "error": "CODE",
-  "message": "human readable",
-  "feature": "optional",
-  "request_id": "optional"
-}
-```
-
-## Scale notes
-
-- Book endpoints should be cached (Valkey) with short TTL once Frame cache is enabled.
-- Prefer WebSocket/SSE later for book deltas; REST is correct for LP-1.0.
-- Never put private keys in requests.
+Returns `{"to","data","value","chainId","description"}` for `eth_sendTransaction`.
