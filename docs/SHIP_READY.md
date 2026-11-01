@@ -1,6 +1,6 @@
 # Ship readiness
 
-**Re-verified:** 2026-11-01 against commit `6c31fde` (the final tree; a fresh `git clone --recurse-submodules`, then `make ci` and `scripts/e2e-revenue.sh`, both passing), after the production-readiness audit of the same date found the previous "production-ready for staging" claim unsupported. The commit that adds this paragraph changes documentation only. The chat fork was verified independently at `0e76f5b` (clean tree; `make lint` 0 issues; `make test` 0 failures; `flutter analyze` clean; `flutter test` 2349 passed).
+**Re-verified:** 2026-11-01 against commit `5213d38` (fresh `git clone --recurse-submodules`, then `make ci` and `scripts/e2e-revenue.sh`, both passing). The two commits after it (`50242e7`, this file) change CI configuration and documentation only. The chat fork was verified independently at `e247626` (clean tree; `make lint` 0 issues; `make test` 0 failures; `flutter analyze` clean; `flutter test` 2368 passed).
 
 **Verdict:** **READY WITH CONDITIONS** for Sonic testnet (chain id 14601) and local Anvil with mock tokens. **NOT READY** for mainnet or any real funds until the conditions below are met.
 
@@ -16,7 +16,7 @@
 | Security | FAIL (8) | PASS | `OPERATOR_ADMIN_ROLE` split and keyless timelock deploy (tested); no unauthenticated writes; SIWE-bound wallet links; exact CORS; spoof-proof rate limit with hard cap; redacted RPC errors; service holds only the pool-creator key |
 | Operations | FAIL (9) | PASS | Committed, submodules pinned, clean clone builds; CI covers contracts, Go (race + testcontainers), govulncheck, OpenAPI, Flutter, e2e; Dockerfile (static, non-root, migrations); `setup` mode; pinned and checksummed shared Makefile |
 
-Test counts at the verified commit: Foundry 147 (unit, e2e, vault and pool invariants); Go 10 packages under `-race` with testcontainers; golangci-lint 0 issues; govulncheck 0; Flutter terminal 37; chat-fork module 73 (in the `stawilabs/chat` repo, branch `feat/socialtrader` at `0e76f5b`, 2349 total).
+Test counts at the verified commit: Foundry 166 (unit, e2e, vault invariants, pool invariants with adversarial actions: wash trades, hostile inventory sales, queue spam, leader replacement); Go 10 packages under `-race` with testcontainers; golangci-lint 0; govulncheck 0; Flutter terminal 66; chat-fork module 100+ (2368 total in that app).
 
 ## Proven by code, not claimed
 
@@ -24,17 +24,25 @@ Test counts at the verified commit: Foundry 147 (unit, e2e, vault and pool invar
 - Self-trade infinite loop, unbounded fills, cancel orphaning, reserve rounding leak: `test/unit/OrderBookHardening.t.sol`.
 - Pool skin-floor evasion through the redeem queue (found by the new invariant suite): `test/unit/StrategyPoolRedeem.t.sol`.
 - Reorg rewinds recompute pools and memberships and move the cursor atomically: `apps/default/service/business/indexer_test.go`.
+- Adversarial pool review closed: a wash trade cannot reprice the pool within a block (stored, rate-limited mark), deposits and redeems carry slippage floors, the performance fee is pool-level leader shares that no redeem can dodge or reset, inventory sales are price-banded and sized to the queue, members can always exit after a leader replacement, dead queue slots cannot brick settlement, locked quote can be freed by anyone, redeems are strictly FIFO: `test/unit/StrategyPoolAdversarial.t.sol` and the extended `test/invariants/StrategyPool*`.
 
-## Conditions before mainnet or real funds
+## Closed in this round (were conditions before)
 
-Every issue raised by the audit, by the two independent code reviews and by the per-commit security review is closed in code with a regression test; nothing is open in either repository. The items below are prerequisites outside the codebase that only the operators can supply.
+- **Monitoring:** OpenTelemetry gauges and counters in the service (indexer lag and poll age, vault solvency per token, pool NAV per share and queued shares, dropped chat facts), Prometheus rules in `deploy/monitoring/alerts.yml`, exporter wiring in `deploy/monitoring/README.md`.
+- **BSR publication:** `buf-push` job in CI runs on `v*` tags when `BUF_TOKEN` is set; maintainers' steps in `docs/ONBOARDING.md`.
+- **Mobile signing:** WalletConnect (Reown AppKit 1.9.0) in both the chat app and the terminal behind `WALLETCONNECT_PROJECT_ID`, with chain switching and `personal_sign` for wallet links; read-only fallback without a project id.
+- **Independent contract review:** performed and every finding fixed with regression tests (see above).
+- **Supply chain:** shared Makefile pinned by commit and checksum; every GitHub Action pinned to a commit SHA; read-only workflow token.
 
-1. External audit of `AssetVault`, `OrderBook`, `StrategyPool`, `PoolFactory`, `FeeRouter`, `MarketFactory`, `MarketRegistry`.
-2. Canonical USDC and wS addresses with `DEPLOY_MOCKS=false`, conservative `TVL_CAP_*`, `USE_TIMELOCK=true`, multisig as proposer, hot `PAUSER` key.
-3. Protos published to the BSR (`buf.build/stawi/socialtrader`) so the chat fork stops vendoring them.
-4. Mobile signing (WalletConnect) in both apps; today only web signs.
-5. Alerting on `/readyz`, indexer lag, vault solvency and pool NAV divergence; a Keto service-account tuple and `POOL_CREATOR_KEY_FILE` provisioned per environment.
-6. Two independent code reviews (terminal app, Go service) and the automated security review of every commit were applied in full: performance series window, room verification bound to its binding and preserved across reorgs, deep-reorg walk-back, backfill card suppression, neutral membership cards, atomic room reservation, serialized pool creation, and a rate limiter that is spoof-proof, hard-capped, prefix-sharded and never resets a throttled bucket. All landed before `a96933c`.
+## External prerequisites before mainnet or real funds
+
+Nothing is open in either repository. These need parties or credentials outside the code:
+
+1. An external audit engagement for `AssetVault`, `OrderBook`, `StrategyPool`, `PoolFactory`, `FeeRouter`, `MarketFactory`, `MarketRegistry` (the internal adversarial review is not a substitute).
+2. Canonical USDC and wS addresses on Sonic mainnet and a multisig to propose on the timelock; deploy with `DEPLOY_MOCKS=false`, `USE_TIMELOCK=true`, conservative `TVL_CAP_*`.
+3. Secrets and ids per environment: `BUF_TOKEN` (first BSR push), `WALLETCONNECT_PROJECT_ID`, `POOL_CREATOR_KEY_FILE`, Keto grants for the service principal.
+4. A running Prometheus/Alertmanager (or OTLP collector) to load `deploy/monitoring/alerts.yml` into, and an on-call route.
+5. Legal and geo copy on the marketing site and in the apps.
 
 ## How to re-run this verification
 
