@@ -100,13 +100,15 @@ class AppState extends ChangeNotifier {
     poolError = null;
     notifyListeners();
     try {
-      final pool =
-          pools.where((p) => p.address.toLowerCase() == address.toLowerCase()).firstOrNull ??
-          await api.getPool(address);
+      // Always fetch: the groups list is a snapshot, and NAV and member count move with every
+      // deposit, redeem and trade (including the ones this wallet just made).
+      final pool = await api.getPool(address);
       final perf = await api.getPoolPerformance(pool.address);
       final mem = wallet.isConnected ? await api.getMembership(pool.address, wallet.address!) : null;
       if (req != _poolRequest) return; // superseded by a newer selection
       selectedPool = pool;
+      final i = pools.indexWhere((p) => p.address.toLowerCase() == pool.address.toLowerCase());
+      if (i >= 0) pools[i] = pool;
       performance = perf;
       performances[pool.address] = perf;
       membership = mem;

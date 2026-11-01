@@ -178,4 +178,22 @@ void main() {
     await expectLater(state.joinPool('100'), throwsA(isA<Exception>()));
     expect(api.deposits, hasLength(1), reason: 'a validation error is not retried');
   });
+
+  test('appState_refreshSelectedPoolFetchesThePoolAgainSoNavAndMembersAreCurrent', () async {
+    final api = FakeApi()..pools = [fakePool(memberCount: 1)];
+    final state = AppState(api: api, wallet: WalletService())
+      ..settleDelay = Duration.zero
+      ..confirmDelay = Duration.zero;
+    await state.bootstrap();
+    await state.selectPool('0xPool1');
+    expect(state.selectedPool?.memberCount, 1);
+
+    // Someone (perhaps this wallet) deposited: the service now reports more members and NAV.
+    api.pools = [fakePool(memberCount: 2)];
+    await state.refreshSelectedPool();
+
+    expect(state.selectedPool?.memberCount, 2, reason: 'the header must not keep the list snapshot');
+    expect(state.pools.single.memberCount, 2, reason: 'the groups list is updated with the fresh pool');
+    expect(api.calls.where((c) => c == 'getPool'), isNotEmpty);
+  });
 }
