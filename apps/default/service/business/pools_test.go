@@ -213,22 +213,25 @@ func (s *PoolServiceTestSuite) TestPools_PrepareDepositBuildsCalldata() {
 		f := s.fixture(t, dep, 20)
 		f.seedPool(t, 5)
 
-		tx, err := f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1000000", memberAddr.Hex(), nil)
+		tx, err := f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1000000", memberAddr.Hex(), "999000", nil)
 		require.NoError(t, err)
-		want, err := chain.StrategyPoolABI().Pack("deposit", big.NewInt(1000000), memberAddr)
+		want, err := chain.StrategyPoolABI().Pack("deposit", big.NewInt(1000000), memberAddr, big.NewInt(999000))
 		require.NoError(t, err)
 		require.Equal(t, poolAddr.Hex(), tx.To)
 		require.Equal(t, "0x"+common.Bytes2Hex(want), tx.Data)
 
-		_, err = f.svc.PrepareDeposit(f.ctx, "0x0000000000000000000000000000000000000001", "1", memberAddr.Hex(), nil)
+		_, err = f.svc.PrepareDeposit(f.ctx, "0x0000000000000000000000000000000000000001", "1", memberAddr.Hex(), "0", nil)
 		require.ErrorIs(t, err, business.ErrNotFound, "deposits are prepared only for known pools")
 
-		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "x", memberAddr.Hex(), nil)
+		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "x", memberAddr.Hex(), "0", nil)
 		require.ErrorIs(t, err, business.ErrValidation)
 
-		redeem, err := f.svc.PrepareRedeem(f.ctx, poolAddr.Hex(), "5", memberAddr.Hex())
+		redeem, err := f.svc.PrepareRedeem(f.ctx, poolAddr.Hex(), "5", memberAddr.Hex(), "4")
 		require.NoError(t, err)
 		require.Equal(t, poolAddr.Hex(), redeem.To)
+		wantRedeem, err := chain.StrategyPoolABI().Pack("redeem", big.NewInt(5), memberAddr, big.NewInt(4))
+		require.NoError(t, err)
+		require.Equal(t, "0x"+common.Bytes2Hex(wantRedeem), redeem.Data)
 	})
 }
 
@@ -262,13 +265,20 @@ func (s *PoolServiceTestSuite) TestPools_PrepareLeaderOrderChecksLinkedWallet() 
 		_, err = f.svc.PrepareLeaderOrder(asUnlinked, poolAddr.Hex(), chain.LeaderOrderLimit, args)
 		require.NoError(t, err)
 
-		// settleQueue is permissionless: a non-leader may prepare it.
+		// settleQueue, cancelForRedeems, crystallizeFee and claimToFree are
+		// permissionless: a non-leader may prepare them.
 		tx, err = f.svc.PrepareLeaderOrder(asMember, poolAddr.Hex(), chain.LeaderOrderSettleQueue,
 			chain.LeaderOrderArgs{MaxLevels: 4})
 		require.NoError(t, err)
 		want, err := chain.StrategyPoolABI().Pack("settleQueue", big.NewInt(4))
 		require.NoError(t, err)
 		require.Equal(t, "0x"+common.Bytes2Hex(want), tx.Data)
+		for _, kind := range []chain.LeaderOrderKind{chain.LeaderOrderCancelForRedeems, chain.LeaderOrderCrystallizeFee,
+			chain.LeaderOrderClaim} {
+			_, err = f.svc.PrepareLeaderOrder(asMember, poolAddr.Hex(), kind,
+				chain.LeaderOrderArgs{OrderID: 1, Token: usdcAddr, BaseAmount: "1"})
+			require.NoError(t, err, string(kind))
+		}
 	})
 }
 

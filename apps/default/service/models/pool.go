@@ -66,6 +66,7 @@ const (
 	PoolEventLeaderReplaced  = "leader_replaced"
 	PoolEventMaxTvlSet       = "max_tvl_set"
 	PoolEventFeeSet          = "fee_set"
+	PoolEventMarkUpdated     = "mark_updated"
 )
 
 // PoolEvent is a decoded pool log. EventKey is the log's identity on chain,
@@ -95,7 +96,11 @@ type NavSnapshot struct {
 	NavPerShare string `gorm:"type:varchar(80)"`
 	Nav         string `gorm:"type:varchar(80)"`
 	TotalShares string `gorm:"type:varchar(80)"`
-	At          time.Time
+	// QueuedShares are the shares waiting in the redeem queue at Block.
+	QueuedShares string `gorm:"type:varchar(80)"`
+	// Mark is the pool's bounded mark price at Block.
+	Mark string `gorm:"type:varchar(80)"`
+	At   time.Time
 }
 
 // TableName returns the database table name for NavSnapshot.

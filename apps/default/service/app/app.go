@@ -32,6 +32,7 @@ import (
 	"github.com/stawilabs/socialtrader/apps/default/service/chat"
 	"github.com/stawilabs/socialtrader/apps/default/service/events"
 	"github.com/stawilabs/socialtrader/apps/default/service/handlers"
+	"github.com/stawilabs/socialtrader/apps/default/service/metrics"
 	"github.com/stawilabs/socialtrader/apps/default/service/queues"
 	"github.com/stawilabs/socialtrader/apps/default/service/repository"
 	"github.com/stawilabs/socialtrader/apps/default/spec"
@@ -82,6 +83,7 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 	if deps.Chat == nil {
 		deps.Chat = chat.Noop{}
 	}
+	meters := metrics.New()
 	workMan := svc.WorkManager()
 	eventsMan := svc.EventsManager()
 	dbPool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
@@ -129,8 +131,9 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 
 	cards := business.NewCards(poolRepo, pools, deps.Chat, time.Duration(cfg.NavCardIntervalSeconds)*time.Second)
 	link := business.NewChatLink(business.ChatLinkDeps{
-		Facts: factRepo, Pools: poolRepo, PoolService: pools, Poster: deps.Chat,
+		Facts: factRepo, Pools: poolRepo, PoolService: pools, Poster: deps.Chat, Metrics: meters,
 	})
+	solvency := business.NewSolvencyMonitor(trading, meters)
 
 	indexer := business.NewIndexer(deps.Backend, business.IndexerConfig{
 		ChainID:    cfg.ChainID,
@@ -142,6 +145,7 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 		Store: repository.NewIndexStore(dbPool), Pools: poolRepo, Memberships: membershipRepo,
 		Events: eventRepo, Navs: navRepo, Fills: fillRepo, Cursors: cursorRepo,
 	}, eventsMan)
+	indexer.SetMetrics(meters)
 
 	handler, err := connectHandler(ctx, svc, connectDeps{
 		markets: markets, trading: trading, pools: pools, links: links,
@@ -159,8 +163,15 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 	opts := []frame.Option{
 		frame.WithHTTPHandler(handler),
 		frame.WithRegisterEvents(events.NewPoolCardsHandler(cards, eventRepo)),
+		// frame takes one background consumer: the indexer and the solvency
+		// monitor run under it together.
 		frame.WithBackgroundConsumer(func(ctx context.Context) error {
-			return indexer.Run(ctx, time.Duration(cfg.IndexerPollSeconds)*time.Second)
+			return business.RunAll(ctx,
+				func(ctx context.Context) error {
+					return indexer.Run(ctx, time.Duration(cfg.IndexerPollSeconds)*time.Second)
+				},
+				func(ctx context.Context) error { return solvency.Run(ctx, 0) },
+			)
 		}),
 	}
 	if strings.HasPrefix(cfg.QueueChatRoomEventsURI, "mem://") {
@@ -168,7 +179,7 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 		opts = append(opts, frame.WithRegisterPublisher(cfg.QueueChatRoomEventsName, cfg.QueueChatRoomEventsURI))
 	}
 	opts = append(opts, frame.WithRegisterSubscriber(
-		cfg.QueueChatRoomEventsName, cfg.QueueChatRoomEventsURI, queues.NewChatFactsHandler(link)))
+		cfg.QueueChatRoomEventsName, cfg.QueueChatRoomEventsURI, queues.NewChatFactsHandler(link, meters)))
 	return opts, nil
 }
 

@@ -30,6 +30,11 @@ const (
 	// LeaderOrderSettleQueue is settleQueue(maxItems): permissionless, so anyone
 	// may prepare it; MaxLevels carries maxItems.
 	LeaderOrderSettleQueue LeaderOrderKind = "settle_queue"
+	// LeaderOrderCancelForRedeems is cancelForRedeems(orderId): permissionless
+	// while redeems are queued.
+	LeaderOrderCancelForRedeems LeaderOrderKind = "cancel_for_redeems"
+	// LeaderOrderCrystallizeFee is crystallizeFee(): permissionless.
+	LeaderOrderCrystallizeFee LeaderOrderKind = "crystallize_fee"
 )
 
 const (
@@ -40,8 +45,15 @@ const (
 )
 
 // IsPermissionless reports whether the kind may be sent by anyone, not only
-// the leader.
-func (k LeaderOrderKind) IsPermissionless() bool { return k == LeaderOrderSettleQueue }
+// the leader: settleQueue, claimToFree, cancelForRedeems and crystallizeFee.
+func (k LeaderOrderKind) IsPermissionless() bool {
+	switch k {
+	case LeaderOrderSettleQueue, LeaderOrderClaim, LeaderOrderCancelForRedeems, LeaderOrderCrystallizeFee:
+		return true
+	default:
+		return false
+	}
+}
 
 // LeaderOrderArgs are the arguments of a leader order; unused fields are ignored.
 type LeaderOrderArgs struct {
@@ -56,8 +68,8 @@ type LeaderOrderArgs struct {
 }
 
 // PoolDeposit prepares StrategyPool.deposit, or depositWithPermit when permit
-// is given, for receiver.
-func (p *Preparer) PoolDeposit(pool, assets, receiver string, permit *Permit) (PreparedTx, error) {
+// is given, for receiver. minShares is the slippage floor (empty = 0).
+func (p *Preparer) PoolDeposit(pool, assets, receiver, minShares string, permit *Permit) (PreparedTx, error) {
 	poolAddr, err := parseAddress("pool", pool)
 	if err != nil {
 		return PreparedTx{}, err
@@ -70,8 +82,12 @@ func (p *Preparer) PoolDeposit(pool, assets, receiver string, permit *Permit) (P
 	if err != nil {
 		return PreparedTx{}, err
 	}
+	floor, err := parseUintOrZero("min_shares", minShares)
+	if err != nil {
+		return PreparedTx{}, err
+	}
 	if permit == nil {
-		data, packErr := strategyPoolABI.Pack("deposit", amount, receiverAddr)
+		data, packErr := strategyPoolABI.Pack("deposit", amount, receiverAddr, floor)
 		if packErr != nil {
 			return PreparedTx{}, packErr
 		}
@@ -89,15 +105,16 @@ func (p *Preparer) PoolDeposit(pool, assets, receiver string, permit *Permit) (P
 	if err != nil {
 		return PreparedTx{}, err
 	}
-	data, err := strategyPoolABI.Pack("depositWithPermit", amount, receiverAddr, deadline, permit.V, r, s)
+	data, err := strategyPoolABI.Pack("depositWithPermit", amount, receiverAddr, floor, deadline, permit.V, r, s)
 	if err != nil {
 		return PreparedTx{}, err
 	}
 	return p.tx(poolAddr.Hex(), data, "Commit quote to the pool (with permit)"), nil
 }
 
-// PoolRedeem prepares StrategyPool.redeem of shares to receiver.
-func (p *Preparer) PoolRedeem(pool, shares, receiver string) (PreparedTx, error) {
+// PoolRedeem prepares StrategyPool.redeem of shares to receiver. minAssets is
+// the slippage floor (empty = 0).
+func (p *Preparer) PoolRedeem(pool, shares, receiver, minAssets string) (PreparedTx, error) {
 	poolAddr, err := parseAddress("pool", pool)
 	if err != nil {
 		return PreparedTx{}, err
@@ -110,7 +127,11 @@ func (p *Preparer) PoolRedeem(pool, shares, receiver string) (PreparedTx, error)
 	if err != nil {
 		return PreparedTx{}, err
 	}
-	data, err := strategyPoolABI.Pack("redeem", amount, receiverAddr)
+	floor, err := parseUintOrZero("min_assets", minAssets)
+	if err != nil {
+		return PreparedTx{}, err
+	}
+	data, err := strategyPoolABI.Pack("redeem", amount, receiverAddr, floor)
 	if err != nil {
 		return PreparedTx{}, err
 	}
@@ -147,6 +168,12 @@ func (p *Preparer) PoolLeaderOrder(pool string, kind LeaderOrderKind, args Leade
 		}
 		data, err = strategyPoolABI.Pack("settleQueue", new(big.Int).SetUint64(items))
 		desc = "Settle queued redeems"
+	case LeaderOrderCancelForRedeems:
+		data, err = strategyPoolABI.Pack("cancelForRedeems", args.OrderID)
+		desc = "Cancel a pool order to free quote for queued redeems"
+	case LeaderOrderCrystallizeFee:
+		data, err = strategyPoolABI.Pack("crystallizeFee")
+		desc = "Crystallize the performance fee above the high-water mark"
 	default:
 		return PreparedTx{}, fmt.Errorf("unknown leader order kind %q", kind)
 	}
@@ -248,6 +275,14 @@ func parseUint(field, value string) (*big.Int, error) {
 		return nil, fmt.Errorf("%s must be a non-negative decimal integer, got %q", field, value)
 	}
 	return v, nil
+}
+
+// parseUintOrZero is parseUint with an empty value meaning zero.
+func parseUintOrZero(field, value string) (*big.Int, error) {
+	if strings.TrimSpace(value) == "" {
+		return big.NewInt(0), nil
+	}
+	return parseUint(field, value)
 }
 
 func parseBytes32(field, value string) ([32]byte, error) {

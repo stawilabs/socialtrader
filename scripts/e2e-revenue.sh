@@ -206,7 +206,7 @@ echo "    GetPool shows the pool with its room ref and leader"
 
 # Member A1 commits 1 USDC: approve the pool, deposit, membership appears.
 cast send "$USDC" "approve(address,uint256)" "$POOL" 1000000 --private-key "$PK1" --rpc-url "$RPC" >/dev/null
-cast send "$POOL" "deposit(uint256,address)" 1000000 "$A1" --private-key "$PK1" --rpc-url "$RPC" >/dev/null
+cast send "$POOL" "deposit(uint256,address,uint256)" 1000000 "$A1" 0 --private-key "$PK1" --rpc-url "$RPC" >/dev/null
 MEM=$(wait_rpc /socialtrader.v1.PoolService/GetMembership "{\"pool\":\"$POOL\",\"wallet\":\"$A1\"}" '"shares":"1000000"')
 grep -q '"previewAssets"' <<<"$MEM"
 echo "    GetMembership shows 1000000 shares for the member after the deposit"

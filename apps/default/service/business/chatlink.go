@@ -12,6 +12,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawilabs/socialtrader/apps/default/service/chat"
+	"github.com/stawilabs/socialtrader/apps/default/service/metrics"
 	"github.com/stawilabs/socialtrader/apps/default/service/models"
 	"github.com/stawilabs/socialtrader/apps/default/service/repository"
 )
@@ -22,6 +23,8 @@ type ChatLinkDeps struct {
 	Pools       repository.PoolRepository
 	PoolService *PoolService
 	Poster      chat.Poster
+	// Metrics counts dropped facts; nil disables.
+	Metrics *metrics.Metrics
 }
 
 // ChatLink consumes chat's room facts for rooms bound to a pool and posts
@@ -57,6 +60,7 @@ func (l *ChatLink) Handle(ctx context.Context, fact RoomEventFact) error {
 			return fmt.Errorf("load fact: %w", gerr)
 		}
 		if stored.Handled {
+			l.deps.Metrics.FactDropped(ctx, "duplicate")
 			return nil
 		}
 		// An earlier delivery failed on the way to chat: this one retries.
@@ -67,16 +71,19 @@ func (l *ChatLink) Handle(ctx context.Context, fact RoomEventFact) error {
 		return err
 	}
 	if pool == nil {
+		l.deps.Metrics.FactDropped(ctx, "unknown_pool")
 		return l.deps.Facts.MarkHandled(ctx, fact.EventID, "unknown pool "+fact.GroupID)
 	}
 	if !pool.RoomVerified {
 		util.Log(ctx).WithFields(map[string]any{"pool": pool.Address, "event_id": fact.EventID}).
 			Debug("chat link -- pool room binding unverified; fact dropped")
+		l.deps.Metrics.FactDropped(ctx, "unverified_pool")
 		return l.deps.Facts.MarkHandled(ctx, fact.EventID, "pool room binding unverified")
 	}
 	// Only the pool's own room may drive its cards, and cards only ever go
 	// to that room, whatever room the fact claims to come from.
 	if !strings.EqualFold(strings.TrimSpace(fact.RoomID), pool.RoomRef) {
+		l.deps.Metrics.FactDropped(ctx, "unbound_room")
 		return l.deps.Facts.MarkHandled(ctx, fact.EventID, "fact from unbound room "+fact.RoomID)
 	}
 
@@ -89,6 +96,7 @@ func (l *ChatLink) Handle(ctx context.Context, fact RoomEventFact) error {
 		err = l.deps.Poster.PostCard(ctx, pool.RoomRef,
 			NoticeCard(pool, "A room role changed. Replacing the pool's leader on chain is a governance action."))
 	default:
+		l.deps.Metrics.FactDropped(ctx, "unhandled_action")
 		return l.deps.Facts.MarkHandled(ctx, fact.EventID, "")
 	}
 	if err != nil {

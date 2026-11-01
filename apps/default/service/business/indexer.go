@@ -16,6 +16,7 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
 
+	"github.com/stawilabs/socialtrader/apps/default/service/metrics"
 	"github.com/stawilabs/socialtrader/apps/default/service/models"
 	"github.com/stawilabs/socialtrader/apps/default/service/repository"
 	"github.com/stawilabs/socialtrader/pkg/chain"
@@ -96,7 +97,11 @@ type Indexer struct {
 	cfg     IndexerConfig
 	repos   IndexerRepos
 	emitter Emitter
+	metrics *metrics.Metrics
 }
+
+// SetMetrics enables the indexer gauges (head lag, poll age, pool NAV).
+func (ix *Indexer) SetMetrics(m *metrics.Metrics) { ix.metrics = m }
 
 // NewIndexer creates the indexer. emitter may be nil (nothing is emitted).
 func NewIndexer(src chain.Backend, cfg IndexerConfig, repos IndexerRepos, emitter Emitter) *Indexer {
@@ -154,6 +159,8 @@ func (ix *Indexer) Poll(ctx context.Context) error {
 		from = cursor + 1
 	}
 	if from > head {
+		ix.metrics.RecordHeadLag(ctx, 0)
+		ix.metrics.MarkPolled()
 		return nil
 	}
 	for start := from; start <= head; start += maxLogSpan {
@@ -161,7 +168,9 @@ func (ix *Indexer) Poll(ctx context.Context) error {
 		if err = ix.indexRange(ctx, start, end, head, headHash); err != nil {
 			return err
 		}
+		ix.metrics.RecordHeadLag(ctx, head-end)
 	}
+	ix.metrics.MarkPolled()
 	return nil
 }
 
@@ -421,7 +430,23 @@ func (ix *Indexer) indexRange(ctx context.Context, start, end, head uint64, head
 			ix.emit(ctx, e)
 		}
 	}
+	for _, ew := range b.events {
+		if ew.nav != nil {
+			ix.metrics.RecordPool(ctx, common.HexToAddress(ew.nav.PoolAddress).Hex(),
+				bigFloat(ew.nav.NavPerShare), bigFloat(ew.nav.QueuedShares))
+		}
+	}
 	return nil
+}
+
+// bigFloat converts a decimal string to float64 for a gauge; 0 when unparsable.
+func bigFloat(v string) float64 {
+	f, ok := new(big.Float).SetString(v)
+	if !ok {
+		return 0
+	}
+	out, _ := f.Float64()
+	return out
 }
 
 // isNews reports whether an event at block is recent enough to announce:
@@ -710,14 +735,23 @@ func applySnapshot(pool *models.Pool, snap *chain.PoolSnapshot) {
 
 func navSnapshot(pool common.Address, block uint64, blockHash string, snap *chain.PoolSnapshot) *models.NavSnapshot {
 	return &models.NavSnapshot{
-		PoolAddress: pool.Hex(),
-		Block:       block,
-		BlockHash:   blockHash,
-		NavPerShare: snap.NavPerShare.String(),
-		Nav:         snap.Nav.String(),
-		TotalShares: snap.TotalShares.String(),
-		At:          time.Now().UTC(),
+		PoolAddress:  pool.Hex(),
+		Block:        block,
+		BlockHash:    blockHash,
+		NavPerShare:  snap.NavPerShare.String(),
+		Nav:          snap.Nav.String(),
+		TotalShares:  snap.TotalShares.String(),
+		QueuedShares: bigString(snap.QueuedRedeemShares),
+		Mark:         bigString(snap.Mark),
+		At:           time.Now().UTC(),
 	}
+}
+
+func bigString(v *big.Int) string {
+	if v == nil {
+		return "0"
+	}
+	return v.String()
 }
 
 func (ix *Indexer) header(ctx context.Context, number *big.Int) (*types.Header, error) {

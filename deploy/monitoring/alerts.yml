@@ -1,0 +1,86 @@
+# Prometheus alerting rules for the socialtrader service.
+#
+# Metric sources (see README.md):
+#   - the service's OpenTelemetry metrics, exported by Frame with
+#     OTEL_METRICS_EXPORTER=prometheus on OTEL_EXPORTER_PROMETHEUS_PORT (9464),
+#     job "socialtrader";
+#   - Connect RPC server metrics from otelconnect (rpc_server_* series,
+#     attribute rpc_connect_rpc_error_code set only on failed calls);
+#   - a blackbox exporter probing GET /readyz on the service port, job
+#     "socialtrader-readyz" (module http_2xx).
+groups:
+  - name: socialtrader-availability
+    rules:
+      - alert: SocialTraderNotReady
+        expr: probe_success{job="socialtrader-readyz"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "socialtrader /readyz failing on {{ $labels.instance }}"
+          description: "Readiness has failed for 2 minutes: database or chain node unreachable. See runbooks/readiness.md."
+
+      - alert: SocialTraderRPCErrorRateHigh
+        expr: |
+          sum(rate(rpc_server_duration_milliseconds_count{job="socialtrader", rpc_connect_rpc_error_code!=""}[5m]))
+            /
+          sum(rate(rpc_server_duration_milliseconds_count{job="socialtrader"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of Connect calls are failing"
+          description: "Error share over 5 minutes is {{ $value | humanizePercentage }}. Break down by rpc_service/rpc_method and rpc_connect_rpc_error_code."
+
+  - name: socialtrader-indexer
+    rules:
+      - alert: SocialTraderIndexerLagging
+        expr: socialtrader_indexer_head_lag_blocks{job="socialtrader"} > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Indexer is {{ $value }} blocks behind the chain head"
+          description: "Pool views and cards are stale. Check node throughput and indexer -- poll failed logs; a stuck reorg (ErrReorgTooDeep) needs a cursor reset."
+
+      - alert: SocialTraderIndexerStalled
+        expr: socialtrader_indexer_last_poll_age_seconds{job="socialtrader"} > 60
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Indexer has not completed a poll for {{ $value }}s"
+          description: "Polls run every INDEXER_POLL_SECONDS (default 3). Either every poll is failing (node down, database down) or the background consumer stopped."
+
+  - name: socialtrader-funds
+    rules:
+      - alert: SocialTraderVaultInsolvent
+        expr: socialtrader_vault_solvency_ok{job="socialtrader"} == 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AssetVault holds less {{ $labels.token }} than it owes (or the check cannot run)"
+          description: "Page immediately: pause deposits/withdrawals through governance and investigate. A node outage also drives this to 0; cross-check SocialTraderNotReady."
+
+      - alert: SocialTraderPoolNavDrop
+        expr: |
+          (socialtrader_pool_nav_per_share{job="socialtrader"}
+            / socialtrader_pool_nav_per_share{job="socialtrader"} offset 1h) < 0.8
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pool {{ $labels.pool }} NAV per share fell more than 20% in an hour"
+          description: "Could be a legitimate loss, a bad mark (lastTradePrice) or a leader incident; the leader can be replaced only by governance while paused."
+
+  - name: socialtrader-chat
+    rules:
+      - alert: SocialTraderChatFactsDropped
+        expr: sum by (reason) (rate(socialtrader_chat_facts_dropped_total{job="socialtrader"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Chat room facts are being dropped ({{ $labels.reason }})"
+          description: "duplicate: redeliveries, benign at low rate; unknown_pool / unbound_room: a room claims a pool it is not bound to; unverified_pool: a pool discovered on chain without a verified room binding; no_event_id / bad_payload: a producer change."

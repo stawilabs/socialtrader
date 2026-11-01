@@ -34,7 +34,7 @@ func TestChatFactsHandler_SkipsPayloadsWithoutEventID(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			link := &recordingLink{}
-			h := queues.NewChatFactsHandler(link)
+			h := queues.NewChatFactsHandler(link, nil)
 			require.NoError(t, h.Handle(t.Context(), map[string]string{}, []byte(tc.payload)))
 			require.Len(t, link.facts, tc.handled)
 			if tc.handled == 1 {
@@ -47,6 +47,6 @@ func TestChatFactsHandler_SkipsPayloadsWithoutEventID(t *testing.T) {
 
 func TestChatFactsHandler_ReturnsLinkErrorForRedelivery(t *testing.T) {
 	link := &recordingLink{err: errors.New("chat down")}
-	h := queues.NewChatFactsHandler(link)
+	h := queues.NewChatFactsHandler(link, nil)
 	require.Error(t, h.Handle(t.Context(), nil, []byte(`{"event_id":"ev-1"}`)))
 }

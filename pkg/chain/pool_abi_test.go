@@ -15,6 +15,7 @@ func TestPoolABI_ExposesEveryFunctionTheServiceCalls(t *testing.T) {
 	for _, m := range []string{
 		"deposit", "depositWithPermit", "redeem", "settleQueue", "cancelQueued",
 		"placeLimit", "placeLimitHinted", "placeIoc", "cancel", "claimToFree", "sellInventoryForRedeems",
+		"cancelForRedeems", "crystallizeFee", "pokeMark", "mark",
 		"nav", "navPerShare", "totalShares", "shares", "queuedShares", "leader", "paused",
 		"performanceFeeBps", "minLeaderSkinBps", "maxTvlQuote", "marketId",
 	} {
@@ -22,7 +23,7 @@ func TestPoolABI_ExposesEveryFunctionTheServiceCalls(t *testing.T) {
 		require.True(t, ok, "StrategyPool ABI must expose %s", m)
 	}
 	for _, e := range []string{"Deposited", "Redeemed", "RedeemQueued", "RedeemCancelled", "LeaderOrder",
-		"PerformanceFeePaid", "PausedSet", "LeaderReplaced", "MaxTvlSet", "PerformanceFeeSet"} {
+		"PerformanceFeePaid", "MarkUpdated", "PausedSet", "LeaderReplaced", "MaxTvlSet", "PerformanceFeeSet"} {
 		_, ok := sp.Events[e]
 		require.True(t, ok, "StrategyPool ABI must expose event %s", e)
 	}
@@ -82,6 +83,19 @@ func TestDecodePoolEvent_LeaderOrderAndUnknownTopic(t *testing.T) {
 
 	_, err = DecodePoolEvent(1, types.Log{Topics: []common.Hash{crypto.Keccak256Hash([]byte("Nope()"))}})
 	require.ErrorIs(t, err, ErrUnknownEvent)
+}
+
+func TestDecodePoolEvent_MarkUpdated(t *testing.T) {
+	ev := StrategyPoolABI().Events["MarkUpdated"]
+	data, err := ev.Inputs.NonIndexed().Pack(big.NewInt(1_990_000), big.NewInt(2_000_000))
+	require.NoError(t, err)
+	decoded, err := DecodePoolEvent(1, types.Log{Address: common.HexToAddress(testPool),
+		Topics: []common.Hash{ev.ID}, Data: data, TxHash: common.HexToHash("0x2"), Index: 1})
+	require.NoError(t, err)
+	require.Equal(t, "mark_updated", decoded.Kind)
+	require.Equal(t, "1990000", decoded.Payload["mark"])
+	require.Empty(t, decoded.Wallets)
+	require.Contains(t, PoolEventTopics(), ev.ID)
 }
 
 func TestDecodePoolCreated(t *testing.T) {

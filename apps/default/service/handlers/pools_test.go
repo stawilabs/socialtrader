@@ -1,6 +1,7 @@
 package handlers_test
 
 import (
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -51,7 +52,7 @@ func (s *PoolsHandlerTestSuite) TestPoolsHandler_GetMembership() {
 		require.NoError(t, repos.Pools.Upsert(ctx, &models.Pool{Address: poolAddr, MarketID: "0xm", Leader: leaderAddr,
 			RoomRef: "room-1", PerformanceFeeBps: 1000, MaxTvlQuote: "1", CreatedBlock: 1}))
 		_, err := repos.Navs.InsertIfNew(ctx, &models.NavSnapshot{PoolAddress: poolAddr, Block: 5, BlockHash: "0xh",
-			NavPerShare: "1000000000000000000", Nav: "4000000", TotalShares: "4000000", At: time.Now()})
+			NavPerShare: "1000000000000000000", Nav: "4000000", TotalShares: "4000000", Mark: "1990000", At: time.Now()})
 		require.NoError(t, err)
 		require.NoError(t, repos.Memberships.Upsert(ctx, &models.PoolMembership{PoolAddress: poolAddr,
 			Wallet: memberAddr, Shares: "1000000", QueuedShares: "0", CostBasisQuote: "1000000", LastBlock: 5}))
@@ -81,6 +82,7 @@ func (s *PoolsHandlerTestSuite) TestPoolsHandler_GetMembership() {
 		require.Equal(t, uint32(1), pool.GetPool().GetMemberCount())
 		require.Equal(t, "finalized", pool.GetPool().GetTier())
 		require.Equal(t, uint64(5), pool.GetPool().GetAsOfBlock())
+		require.Equal(t, "1990000", pool.GetPool().GetMark())
 
 		list, err := cli.ListPools(ctx, &socialtraderv1.ListPoolsRequest{})
 		require.NoError(t, err)
@@ -95,6 +97,29 @@ func (s *PoolsHandlerTestSuite) TestPoolsHandler_GetMembership() {
 			Assets: "100", Receiver: memberAddr})
 		require.NoError(t, err)
 		require.Equal(t, poolAddr, prepared.GetTo())
+		wantDeposit, err := chain.StrategyPoolABI().Pack("deposit", big.NewInt(100), common.HexToAddress(memberAddr), big.NewInt(0))
+		require.NoError(t, err)
+		require.Equal(t, "0x"+common.Bytes2Hex(wantDeposit), prepared.GetData(), "min_shares defaults to 0")
+		floored, err := cli.PreparePoolDeposit(ctx, &socialtraderv1.PreparePoolDepositRequest{Pool: poolAddr,
+			Assets: "100", Receiver: memberAddr, MinShares: "95"})
+		require.NoError(t, err)
+		wantFloored, err := chain.StrategyPoolABI().Pack("deposit", big.NewInt(100), common.HexToAddress(memberAddr), big.NewInt(95))
+		require.NoError(t, err)
+		require.Equal(t, "0x"+common.Bytes2Hex(wantFloored), floored.GetData())
+		redeemed, err := cli.PreparePoolRedeem(ctx, &socialtraderv1.PreparePoolRedeemRequest{Pool: poolAddr,
+			Shares: "10", Receiver: memberAddr, MinAssets: "9"})
+		require.NoError(t, err)
+		wantRedeem, err := chain.StrategyPoolABI().Pack("redeem", big.NewInt(10), common.HexToAddress(memberAddr), big.NewInt(9))
+		require.NoError(t, err)
+		require.Equal(t, "0x"+common.Bytes2Hex(wantRedeem), redeemed.GetData())
+		for kind, method := range map[socialtraderv1.PrepareLeaderOrderRequest_Kind]string{
+			socialtraderv1.PrepareLeaderOrderRequest_KIND_CANCEL_FOR_REDEEMS: "cancelForRedeems",
+			socialtraderv1.PrepareLeaderOrderRequest_KIND_CRYSTALLIZE_FEE:    "crystallizeFee",
+		} {
+			tx, lerr := cli.PrepareLeaderOrder(ctx, &socialtraderv1.PrepareLeaderOrderRequest{Pool: poolAddr, Kind: kind, OrderId: 3})
+			require.NoError(t, lerr, method)
+			require.Equal(t, "0x"+common.Bytes2Hex(chain.StrategyPoolABI().Methods[method].ID), tx.GetData()[:10], method)
+		}
 
 		_, err = cli.GetMembership(ctx, &socialtraderv1.GetMembershipRequest{Pool: poolAddr, Wallet: "bad"})
 		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))

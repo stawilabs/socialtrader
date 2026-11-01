@@ -1799,6 +1799,10 @@ components:
         tier:
           type: string
           title: tier
+        mark:
+          type: string
+          title: mark
+          description: The pool's bounded mark (quote per 1e18 base) at the latest snapshot.
       title: Pool
       additionalProperties: false
     socialtrader.v1.PoolIndexed:
@@ -1866,6 +1870,8 @@ components:
         - KIND_CLAIM
         - KIND_SELL_FOR_REDEEMS
         - KIND_SETTLE_QUEUE
+        - KIND_CANCEL_FOR_REDEEMS
+        - KIND_CRYSTALLIZE_FEE
     socialtrader.v1.PreparePoolDepositRequest:
       type: object
       properties:
@@ -1882,6 +1888,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/socialtrader.v1.Permit'
           title: permit
+        minShares:
+          type: string
+          title: min_shares
+          description: 'Slippage floor: the deposit reverts if it would mint fewer shares. Default "0".'
       title: PreparePoolDepositRequest
       additionalProperties: false
     socialtrader.v1.PreparePoolRedeemRequest:
@@ -1896,6 +1906,10 @@ components:
         receiver:
           type: string
           title: receiver
+        minAssets:
+          type: string
+          title: min_assets
+          description: 'Slippage floor: the redeem reverts if it would pay fewer assets. Default "0".'
       title: PreparePoolRedeemRequest
       additionalProperties: false
     socialtrader.v1.PrepareTxRequest:
