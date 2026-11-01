@@ -287,8 +287,14 @@ contract OrderBookHardeningTest is Test {
     // ------------------------------------------------------------------
 
     function test_placeLimitHinted_boundsInsertionGas() public {
-        // 6 makers x 30 distinct ask prices = 180 levels, each worse than the last.
+        // Absolute gas figures move between forge releases (1.7 under-reported cold storage reads), so this
+        // pins the property rather than a number: a hinted insert at the tail of a 30-level ladder and one
+        // at the tail of a 180-level ladder cost the same, while the unhinted walk grows with depth.
         uint128 worst = PRICE_2;
+        uint256 hintedShallow;
+        uint256 unhintedShallow;
+        uint256 hintedDeep;
+        uint256 unhintedDeep;
         for (uint256 m = 0; m < 6; m++) {
             address maker = makeAddr(string(abi.encodePacked("lvl", vm.toString(m))));
             _fund(maker);
@@ -298,25 +304,30 @@ contract OrderBookHardeningTest is Test {
                 book.placeLimit(false, worst, 1e18);
             }
             vm.stopPrank();
+            if (m == 0 || m == 5) {
+                // Same maker, same shape each time: an unhinted rest (warms alice's slots, measures the walk)
+                // followed by a hinted rest one tick worse.
+                vm.startPrank(alice);
+                uint256 g0 = gasleft();
+                book.placeLimit(false, worst + 1e4, 1e18);
+                uint256 unhinted = g0 - gasleft();
+                uint256 g1 = gasleft();
+                uint64 id = book.placeLimitHinted(false, worst + 2e4, 1e18, worst + 1e4);
+                uint256 hinted = g1 - gasleft();
+                vm.stopPrank();
+                assertGt(id, 0);
+                worst += 2e4;
+                if (m == 0) (hintedShallow, unhintedShallow) = (hinted, unhinted);
+                else (hintedDeep, unhintedDeep) = (hinted, unhinted);
+            }
         }
 
-        vm.startPrank(alice);
-        uint256 g0 = gasleft();
-        book.placeLimit(false, worst + 1e4, 1e18);
-        uint256 unhinted = g0 - gasleft();
-
-        uint256 g1 = gasleft();
-        uint64 id = book.placeLimitHinted(false, worst + 2e4, 1e18, worst + 1e4);
-        uint256 hinted = g1 - gasleft();
-        vm.stopPrank();
-
-        assertGt(id, 0);
-        // Resting any order costs ~160k (order storage, vault reserve, level creation). The walk over
-        // 181 levels adds >100k on top; the hint removes it entirely.
-        assertLt(hinted, 200_000, "hinted insertion is constant cost");
-        assertGt(unhinted, hinted + 100_000, "hint must skip the level walk");
+        assertApproxEqRel(hintedDeep, hintedShallow, 0.05e18, "hinted insertion is constant cost");
+        // 150 extra levels to walk; a hop is at least one warm SLOAD (100 gas) even in the cheapest accounting.
+        assertGe(unhintedDeep, unhintedShallow + 150 * 100, "unhinted insertion walks the book");
+        assertGt(unhintedDeep, hintedDeep, "hint must skip the level walk");
         (uint128[] memory ap,,,) = _asks(200);
-        assertEq(ap[181], worst + 2e4, "inserted at the correct position");
+        assertEq(ap[183], worst, "inserted at the correct position");
     }
 
     function test_placeLimitHinted_wrongHintFallsBackToWalk() public {

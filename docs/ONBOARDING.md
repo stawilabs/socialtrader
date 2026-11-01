@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Foundry (`forge`, `anvil`, `cast`), Go (version in `go.mod`), Docker (Postgres via compose and testcontainers), Flutter stable, `buf` only if you change protos.
+Foundry 1.8.7 (`foundryup -i 1.8.7`; CI pins the same release and `make contracts-test` refuses older ones, because the order book gas tests depend on forge 1.8's storage-gas accounting), Go (version in `go.mod`), Docker (Postgres via compose and testcontainers), Flutter stable, `buf` only if you change protos.
 
 ## One command
 
@@ -80,7 +80,7 @@ Write the printed addresses to an `addresses.json` (same shape as the local one)
 
 ```bash
 make ci                                  # everything CI runs
-cd contracts && forge test               # 166 tests incl. vault and pool invariants
+cd contracts && forge test               # 159 tests incl. vault and pool invariants (forge 1.8 counts each invariant suite once)
 go test ./... -race -count=1 -p 1        # needs Docker
 cd apps/socialtrader && flutter test
 ```

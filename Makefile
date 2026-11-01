@@ -8,6 +8,8 @@ UI_DIR       := apps/socialtrader
 FLUTTER_HOME ?= $(shell d=$$(command -v flutter 2>/dev/null) && cd "$$(dirname "$$d")/.." && pwd || echo $(HOME)/flutter)
 
 export PATH := $(HOME)/.foundry/bin:$(PATH)
+# Pinned in .github/workflows/ci.yml as well; the order book gas assertions depend on this release's accounting.
+FORGE_VERSION ?= 1.8.7
 
 ROOT      := $(shell pwd)
 CONTRACTS := $(ROOT)/contracts
@@ -51,6 +53,8 @@ contracts-build: ## Build contracts with Foundry
 
 .PHONY: contracts-test
 contracts-test: ## Foundry (unit + e2e + invariant)
+	@v=$$(forge --version | sed -nE 's/^forge Version: ([0-9]+\.[0-9]+).*/\1/p'); \
+	case "$$v" in 1.[0-7]|0.*) echo "forge $$v is too old: gas accounting differs; install the pinned toolchain with 'foundryup -i $(FORGE_VERSION)'" >&2; exit 1;; esac
 	cd $(CONTRACTS) && forge test -vv
 
 .PHONY: contracts-test-invariant
