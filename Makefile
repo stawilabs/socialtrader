@@ -68,7 +68,7 @@ test-race: ## Go tests with -race (CI)
 
 .PHONY: vulncheck
 vulncheck: ## govulncheck over the Go module
-	$(GO) run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
 .PHONY: openapi-validate
 openapi-validate: ## Validate the buf-generated OpenAPI spec exists and parses

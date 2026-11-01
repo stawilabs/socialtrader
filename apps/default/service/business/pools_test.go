@@ -150,6 +150,30 @@ func (s *PoolServiceTestSuite) TestPools_TierFinalizedOnlyBehindReorgDepth() {
 	})
 }
 
+func (s *PoolServiceTestSuite) TestPools_PerformanceUsesLatestSnapshotsBeyondLimit() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 100)
+		// Ten snapshots, NAV per share rising with the block; a limit of 3 must
+		// return the three latest (not the three oldest) so return and as-of
+		// describe the present.
+		f.seedPool(t, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+		perf, err := f.svc.Performance(f.ctx, poolAddr.Hex(), 0, 3)
+		require.NoError(t, err)
+		require.Len(t, perf.Series, 3)
+		require.Equal(t, uint64(8), perf.Series[0].Block, "ascending order within the latest window")
+		require.Equal(t, uint64(10), perf.Series[2].Block)
+		require.Equal(t, uint64(10), perf.AsOfBlock, "as-of is the latest snapshot")
+		// 1.7 -> 1.9 per share within the window.
+		require.Equal(t, "1176", perf.ReturnBps)
+
+		// from_block narrows the window from below without changing the latest end.
+		perf, err = f.svc.Performance(f.ctx, poolAddr.Hex(), 9, 100)
+		require.NoError(t, err)
+		require.Len(t, perf.Series, 2)
+		require.Equal(t, uint64(10), perf.AsOfBlock)
+	})
+}
+
 func (s *PoolServiceTestSuite) TestPools_ListAndMembership() {
 	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
 		f := s.fixture(t, dep, 20)

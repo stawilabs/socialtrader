@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind/v2"
 	"github.com/ethereum/go-ethereum/common"
@@ -45,6 +46,9 @@ type FactoryWriter struct {
 	endpoint string
 	signer   *Signer
 	contract *bind.BoundContract
+	// mu serialises createPool: one key, one nonce sequence, so concurrent
+	// requests cannot race for the same nonce.
+	mu sync.Mutex
 }
 
 // NewFactoryWriter binds the PoolFactory at factory. endpoint is the redacted
@@ -61,6 +65,8 @@ func NewFactoryWriter(backend FactoryBackend, endpoint string, signer *Signer, f
 // CreatePool sends createPool, waits for it to mine and returns the pool from
 // the PoolCreated log.
 func (w *FactoryWriter) CreatePool(ctx context.Context, p CreatePoolParams) (CreatePoolResult, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	tx, err := w.contract.Transact(w.signer.TransactOpts(ctx), "createPool",
 		p.MarketID, p.Leader, p.PerformanceFeeBps, p.MinLeaderSkinBps, p.MaxTvlQuote, p.RoomRef)
 	if err != nil {

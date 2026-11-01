@@ -41,7 +41,7 @@ jobs:
       - name: Go test (race, testcontainers)
         run: go test ./... -race -count=1 -p 1
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - name: OpenAPI document
         run: go run ./tools/openapi-validate apps/default/spec/socialtrader.openapi.yaml
 

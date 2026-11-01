@@ -359,6 +359,13 @@ func (s *PoolService) headBlock(ctx context.Context) uint64 {
 	return head
 }
 
+// IsRecent reports whether block is within announceFactor reorg depths of the
+// head: recent enough for a card. With no head known nothing is recent.
+func (s *PoolService) IsRecent(ctx context.Context, block uint64) bool {
+	head := s.headBlock(ctx)
+	return head > 0 && block+announceFactor*s.reorgDepth >= head
+}
+
 func (s *PoolService) tier(_ context.Context, block, head uint64) string {
 	if head == 0 {
 		return TierIndexed

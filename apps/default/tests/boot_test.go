@@ -3,11 +3,13 @@ package tests_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -23,12 +25,18 @@ import (
 	iconfig "github.com/stawilabs/socialtrader/apps/default/config"
 	"github.com/stawilabs/socialtrader/apps/default/service/app"
 	"github.com/stawilabs/socialtrader/apps/default/service/chat"
+	"github.com/stawilabs/socialtrader/apps/default/service/health"
 	"github.com/stawilabs/socialtrader/apps/default/tests"
 	"github.com/stawilabs/socialtrader/pkg/chain"
 )
 
 // quietChain is a chain.Backend with one empty block and no logs.
 type quietChain struct{}
+
+// deadChain is a chain.Backend whose node never answers.
+type deadChain struct{ quietChain }
+
+func (deadChain) BlockNumber(context.Context) (uint64, error) { return 0, errors.New("rpc down") }
 
 func (quietChain) FilterLogs(context.Context, ethereum.FilterQuery) ([]types.Log, error) {
 	return nil, nil
@@ -161,5 +169,28 @@ func (s *BootTestSuite) TestBoot_ServesHealthSpecAgentAndConnect() {
 		require.Equal(t, http.StatusUnauthorized, status)
 
 		_ = common.Address{}
+	})
+}
+
+func (s *BootTestSuite) TestBoot_ReadyzFailsWhenTheChainIsDown() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		driver, getServer := frametests.WithHTTPTestDriver()
+		ctx, _ := s.CreateServiceWith(t, dep, driver, func(ctx context.Context, svc *frame.Service) []frame.Option {
+			cfg, err := config.FromEnv[iconfig.SocialTraderConfig]()
+			require.NoError(t, err)
+			cfg.ChainID = 31337
+			backend := deadChain{}
+			svc.AddHealthCheck(health.ChainChecker{Head: backend, Timeout: 200 * time.Millisecond})
+			opts, err := app.Options(ctx, svc, &cfg, app.Deps{Backend: backend, Addrs: localAddrs(), Chat: chat.NewFake()})
+			require.NoError(t, err)
+			return opts
+		})
+		srv := getServer()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/readyz", nil)
+		require.NoError(t, err)
+		res, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		defer util.CloseAndLogOnError(ctx, res.Body, "close response body")
+		require.Equal(t, http.StatusServiceUnavailable, res.StatusCode, "a pod whose node is unreachable is not ready")
 	})
 }

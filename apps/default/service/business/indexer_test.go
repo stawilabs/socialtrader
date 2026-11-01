@@ -71,9 +71,15 @@ func (s *IndexerTestSuite) fixture(t *testing.T, dep *definition.DependencyOptio
 func newIndexerFixture(
 	ctx context.Context, fc *fakeChain, emitter *fakeEmitter, repos business.IndexerRepos,
 ) *indexerFixture {
+	return newIndexerFixtureDepth(ctx, fc, emitter, repos, 10)
+}
+
+func newIndexerFixtureDepth(
+	ctx context.Context, fc *fakeChain, emitter *fakeEmitter, repos business.IndexerRepos, depth uint64,
+) *indexerFixture {
 	idx := business.NewIndexer(fc, business.IndexerConfig{
 		ChainID: 31337, Factory: factoryAddr, Books: map[string]common.Address{"S_USDC": common.HexToAddress(bookAddr)},
-		ReorgDepth: 10,
+		ReorgDepth: depth,
 	}, repos, emitter)
 	return &indexerFixture{ctx: ctx, chain: fc, emitter: emitter, repos: repos, indexer: idx}
 }
@@ -428,17 +434,22 @@ func (s *IndexerTestSuite) TestIndexer_RewindMovesCursorAtomically() {
 
 		f.chain.removeLogsAt(12)
 		f.chain.reorg(12)
-		// The rescan after the rewind fails: the node goes away right after
-		// the rewind's own reads, so only the rewind transaction commits.
+		// The replacement history has a deposit at 15; reading its snapshot
+		// fails because the node goes away right after the rewind's own
+		// reads, so only the rewind transaction commits.
+		f.chain.addLog(packEvent(chain.StrategyPoolABI().Events["Deposited"], poolAddr, 15, 0,
+			[]common.Hash{addrTopic(memberAddr), addrTopic(memberAddr)},
+			big.NewInt(250_000), big.NewInt(250_000), big.NewInt(1_000_000_000_000_000_000)))
+		f.chain.pools[poolAddr].shares[memberAddr] = map[uint64]*big.Int{15: big.NewInt(250_000)}
 		f.chain.afterFilter = func() { f.chain.callErr = errors.New("rpc down") }
 		require.Error(t, f.indexer.Poll(f.ctx))
 
 		block, hash, err := f.repos.Cursors.Get(f.ctx, business.IndexCursorName)
 		require.NoError(t, err)
-		require.Equal(t, uint64(9), block, "the cursor moves to rewindTo-1 (20 - 10 - 1) with the rewind")
-		require.Equal(t, f.chain.hash(9).Hex(), hash)
+		require.Equal(t, uint64(11), block, "the fill stored at 11 still matches the chain, so the rewind goes to 12 and the cursor to 11")
+		require.Equal(t, f.chain.hash(11).Hex(), hash)
 		events, _, _ := f.counts(t)
-		require.Zero(t, events, "rows from the rewind height onwards are gone")
+		require.Equal(t, 1, events, "rows from the rewind height onwards are gone; the created event at 10 stays")
 
 		// With the node back the scan resumes from the rewound cursor.
 		f.chain.callErr = nil
@@ -448,7 +459,7 @@ func (s *IndexerTestSuite) TestIndexer_RewindMovesCursorAtomically() {
 		require.Equal(t, uint64(20), block)
 		require.NotEqual(t, hashBefore, hashAfterResume, "the cursor carries the post-reorg head hash")
 		events, _, _ = f.counts(t)
-		require.Equal(t, 1, events, "the created event is re-indexed; the orphaned deposit is not")
+		require.Equal(t, 2, events, "the created event survives, the orphaned deposit is gone, the new one is indexed")
 
 		// A rewind whose transaction fails leaves the cursor untouched.
 		f.chain.reorg(15)
@@ -461,6 +472,94 @@ func (s *IndexerTestSuite) TestIndexer_RewindMovesCursorAtomically() {
 		require.Equal(t, uint64(20), block)
 		require.Equal(t, hashAfterResume, hash, "a failed rewind transaction changes nothing")
 		events, _, _ = f.counts(t)
-		require.Equal(t, 1, events, "nothing was deleted either")
+		require.Equal(t, 2, events, "nothing was deleted either")
+	})
+}
+
+func (s *IndexerTestSuite) TestIndexer_RewindPreservesRoomVerification() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedCreatedAndDeposit()
+		require.NoError(t, f.indexer.Poll(f.ctx))
+		require.NoError(t, f.repos.Pools.SetRoomVerified(f.ctx, poolAddr.Hex(), true))
+
+		// A reorg that reaches back past the pool's creation block but keeps
+		// the PoolCreated log: the pool is re-indexed and stays verified.
+		f.chain.reorg(10)
+		require.NoError(t, f.indexer.Poll(f.ctx))
+		pool, err := f.repos.Pools.GetByAddress(f.ctx, poolAddr.Hex())
+		require.NoError(t, err)
+		require.True(t, pool.RoomVerified, "a room binding the service verified survives a rewind")
+		require.Equal(t, "room-1", pool.RoomRef)
+		require.False(t, pool.Orphaned)
+
+		// A reorg that drops the PoolCreated log orphans the pool: it is no
+		// longer served, and its room is free for a new pool.
+		f.chain.removeLogsAt(10)
+		f.chain.removeLogsAt(12)
+		f.chain.reorg(10)
+		f.chain.pools[poolAddr].shares[memberAddr] = map[uint64]*big.Int{}
+		require.NoError(t, f.indexer.Poll(f.ctx))
+		_, err = f.repos.Pools.GetByAddress(f.ctx, poolAddr.Hex())
+		require.True(t, data.ErrorIsNoRows(err), "an orphaned pool is not served, got %v", err)
+		_, err = f.repos.Pools.GetByRoomRef(f.ctx, "room-1")
+		require.True(t, data.ErrorIsNoRows(err))
+		list, err := f.repos.Pools.ListActive(f.ctx)
+		require.NoError(t, err)
+		require.Empty(t, list)
+	})
+}
+
+func (s *IndexerTestSuite) TestIndexer_DeepReorgWalksBackToMatchingHash() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		fx := newIndexerFixtureDepth(f.ctx, f.chain, f.emitter, f.repos, 2)
+		f.seedCreatedAndDeposit()
+		require.NoError(t, fx.indexer.Poll(f.ctx))
+
+		// The chain replaces everything from block 11: far deeper than the
+		// reorg depth of 2 below the cursor at 20. The stored hash at 12 and
+		// 11 no longer match the chain; the one at 10 does, so the rewind
+		// goes to 11.
+		f.chain.reorg(11)
+		require.NoError(t, fx.indexer.Poll(f.ctx))
+		evs, err := f.repos.Events.ListByPool(f.ctx, poolAddr.Hex(), 10)
+		require.NoError(t, err)
+		require.Len(t, evs, 2)
+		for _, e := range evs {
+			require.Equal(t, f.chain.hash(e.Block).Hex(), e.BlockHash, "re-indexed rows carry the chain's current hash")
+		}
+		fills, err := f.repos.Fills.ListByMarket(f.ctx, marketHash.Hex(), 10)
+		require.NoError(t, err)
+		require.Len(t, fills, 1)
+		require.Equal(t, f.chain.hash(11).Hex(), fills[0].BlockHash)
+
+		// A reorg older than 10*ReorgDepth below the cursor is refused rather
+		// than silently accepted: nothing is deleted and the poll errors.
+		f.chain.head = 100
+		require.NoError(t, fx.indexer.Poll(f.ctx))
+		f.chain.reorg(11)
+		err = fx.indexer.Poll(f.ctx)
+		require.ErrorIs(t, err, business.ErrReorgTooDeep)
+		evs, err = f.repos.Events.ListByPool(f.ctx, poolAddr.Hex(), 10)
+		require.NoError(t, err)
+		require.Len(t, evs, 2, "a refused rewind changes nothing")
+	})
+}
+
+func (s *IndexerTestSuite) TestIndexer_BackfillDoesNotEmitCards() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 200)
+		f.seedCreatedAndDeposit() // blocks 10-12, far behind head 200
+		f.chain.addLog(packEvent(chain.StrategyPoolABI().Events["Deposited"], poolAddr, 195, 0,
+			[]common.Hash{addrTopic(memberAddr), addrTopic(memberAddr)},
+			big.NewInt(1), big.NewInt(1), big.NewInt(1_000_000_000_000_000_000)))
+		f.chain.pools[poolAddr].shares[memberAddr][195] = big.NewInt(500_001)
+		require.NoError(t, f.indexer.Poll(f.ctx))
+
+		events, _, _ := f.counts(t)
+		require.Equal(t, 3, events, "history is indexed in full")
+		require.Equal(t, []string{"deposited"}, f.emitter.kindsSeen(),
+			"only events within 3*ReorgDepth blocks of the head are announced; a backfill posts no cards")
 	})
 }

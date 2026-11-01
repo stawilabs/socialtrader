@@ -54,7 +54,8 @@ type NavSnapshotRepository interface {
 	// InsertIfNew records one snapshot per (pool, block); it reports whether it was new.
 	InsertIfNew(ctx context.Context, s *models.NavSnapshot) (bool, error)
 	DeleteFromBlock(ctx context.Context, block uint64) error
-	// Series returns snapshots from fromBlock onwards in block order, at most limit.
+	// Series returns the latest `limit` snapshots at or after fromBlock, in
+	// ascending block order, so a long history never hides the present.
 	Series(ctx context.Context, poolAddress string, fromBlock uint64, limit int) ([]*models.NavSnapshot, error)
 	// Latest returns the newest snapshot of a pool.
 	Latest(ctx context.Context, poolAddress string) (*models.NavSnapshot, error)
@@ -91,8 +92,14 @@ func (r *navSnapshotRepository) Series(
 ) ([]*models.NavSnapshot, error) {
 	var rows []*models.NavSnapshot
 	err := r.Pool().DB(ctx, true).Where("pool_address = ? AND block >= ?", lowerAddr(poolAddress), fromBlock).
-		Order("block ASC").Limit(limit).Find(&rows).Error
-	return rows, err
+		Order("block DESC").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	return rows, nil
 }
 
 func (r *navSnapshotRepository) Latest(ctx context.Context, poolAddress string) (*models.NavSnapshot, error) {
