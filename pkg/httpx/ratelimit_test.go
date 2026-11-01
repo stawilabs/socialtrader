@@ -77,11 +77,12 @@ func TestRateLimit_UsesForwardedForFromTrustedProxy(t *testing.T) {
 }
 
 func TestRateLimit_EvictsWhenFull(t *testing.T) {
+	// Keys in distinct /24s so the per-prefix cap plays no part here.
 	rl := httpx.NewRateLimiter(1, 1, nil, 3)
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	rl.SetClock(func() time.Time { return now })
 	h := rl.Middleware(okHandler())
-	for _, ip := range []string{"203.0.113.1", "203.0.113.2", "203.0.113.3"} {
+	for _, ip := range []string{"203.0.1.1", "203.0.2.1", "203.0.3.1"} {
 		require.Equal(t, http.StatusOK, hit(h, ip+":1", ""))
 		now = now.Add(time.Second)
 	}
@@ -89,12 +90,12 @@ func TestRateLimit_EvictsWhenFull(t *testing.T) {
 	// Once the oldest visitor is past the grace period it is evicted when a
 	// fourth arrives; the table never grows past maxVisitors.
 	now = now.Add(time.Second)
-	require.Equal(t, http.StatusOK, hit(h, "203.0.113.4:1", ""))
+	require.Equal(t, http.StatusOK, hit(h, "203.0.4.1:1", ""))
 	require.Equal(t, 3, rl.Visitors())
 	now = now.Add(2 * time.Second)
-	require.Equal(t, http.StatusOK, hit(h, "203.0.113.1:1", ""), "an evicted visitor starts with a fresh bucket")
+	require.Equal(t, http.StatusOK, hit(h, "203.0.1.1:1", ""), "an evicted visitor starts with a fresh bucket")
 	require.Equal(t, 3, rl.Visitors())
-	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.113.1:2", ""))
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.1.1:2", ""))
 }
 
 func TestParseTrustedProxyCIDRs(t *testing.T) {
@@ -133,15 +134,16 @@ func TestRateLimit_IPv6SharesBucketWithinSlash64(t *testing.T) {
 func TestRateLimit_RecentlySeenVisitorsAreNotEvicted(t *testing.T) {
 	rl := httpx.NewRateLimiter(1, 1, nil, 2)
 	h := rl.Middleware(okHandler())
-	require.Equal(t, http.StatusOK, hit(h, "203.0.113.1:1", ""))
-	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.113.1:2", ""), "throttled")
-	require.Equal(t, http.StatusOK, hit(h, "203.0.113.2:1", ""))
+	require.Equal(t, http.StatusOK, hit(h, "203.0.1.1:1", ""))
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.1.1:2", ""), "throttled")
+	require.Equal(t, http.StatusOK, hit(h, "203.0.2.1:1", ""))
 	// The table is full of visitors seen within the last second: a newcomer
-	// gets a bucket but cannot evict them, so the throttled one stays throttled.
-	require.Equal(t, http.StatusOK, hit(h, "203.0.113.3:1", ""))
-	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.113.1:3", ""),
+	// is served from overflow and cannot evict them, so the throttled one
+	// stays throttled.
+	require.Equal(t, http.StatusOK, hit(h, "203.0.3.1:1", ""))
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.1.1:3", ""),
 		"churning new addresses must not reset a throttled bucket")
-	require.GreaterOrEqual(t, rl.Visitors(), 2)
+	require.Equal(t, 2, rl.Visitors())
 }
 
 func TestRateLimit_MultipleForwardedForLinesHandled(t *testing.T) {
@@ -171,7 +173,8 @@ func TestRateLimit_TableNeverExceedsCap(t *testing.T) {
 	// bucket, so most of it is throttled instead of each key getting a burst.
 	allowed, denied := 0, 0
 	for i := range maxVisitors + 100 {
-		code := hit(h, fmt.Sprintf("203.0.%d.%d:1", i/256, i%256), "")
+		// One key per /24 so the table, not the per-prefix cap, is what fills.
+		code := hit(h, fmt.Sprintf("%d.%d.%d.1:1", 10+i/65536, (i/256)%256, i%256), "")
 		switch code {
 		case http.StatusOK:
 			allowed++
@@ -181,10 +184,67 @@ func TestRateLimit_TableNeverExceedsCap(t *testing.T) {
 			t.Fatalf("unexpected status %d", code)
 		}
 	}
-	require.LessOrEqual(t, rl.Visitors(), maxVisitors, "the visitor table is a hard cap")
-	require.Equal(t, maxVisitors+1, allowed, "one burst per tabled key plus one from the shared overflow bucket")
-	require.Equal(t, 99, denied, "the rest of the overflow traffic is throttled")
+	require.Equal(t, maxVisitors, rl.Visitors(), "the visitor table is a hard cap")
+	// Each tabled key got its burst; the 100 overflowing prefixes hash into
+	// at most 256 shards, each with one burst, so at most 100 more pass.
+	require.GreaterOrEqual(t, allowed, maxVisitors)
+	require.LessOrEqual(t, allowed, maxVisitors+100)
+	require.Equal(t, maxVisitors+100, allowed+denied)
 
 	// A tabled visitor's bucket is untouched by the overflow churn.
-	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.0.0:2", ""))
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "10.0.0.1:2", ""))
+}
+
+func TestRateLimit_OneHostilePrefixDoesNotStarveOthers(t *testing.T) {
+	// A hostile /48 churns far more /64s than the table admits: it fills its
+	// per-prefix allowance, then saturates its own overflow shard. A client
+	// from another prefix is still admitted with a fresh bucket.
+	rl := httpx.NewRateLimiter(1, 1, nil, 64)
+	h := rl.Middleware(okHandler())
+	for i := range 300 {
+		hit(h, fmt.Sprintf("[2001:db8:bad:%x::1]:443", i), "")
+	}
+	require.LessOrEqual(t, rl.Visitors(), 64)
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "[2001:db8:bad:ffff::1]:443", ""),
+		"the hostile prefix's overflow shard is exhausted")
+
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1234:1::1]:443", ""), "another /48 is unaffected")
+	require.Equal(t, http.StatusOK, hit(h, "203.0.113.7:1", ""), "an IPv4 client is unaffected")
+	require.Equal(t, "2001:db8:bad::/48", httpx.CoarsePrefix(net.ParseIP("2001:db8:bad:7::1")))
+	require.Equal(t, "203.0.113.0/24", httpx.CoarsePrefix(net.ParseIP("203.0.113.7")))
+}
+
+func TestRateLimit_PerPrefixCapHolds(t *testing.T) {
+	const maxVisitors = 64
+	rl := httpx.NewRateLimiter(1, 1, nil, maxVisitors)
+	h := rl.Middleware(okHandler())
+	perPrefix := maxVisitors / 16 // 4
+
+	// Distinct /64s inside one /48 get their own buckets only up to the cap.
+	for i := range perPrefix {
+		require.Equal(t, http.StatusOK, hit(h, fmt.Sprintf("[2001:db8:1:%x::1]:443", i), ""))
+	}
+	require.Equal(t, perPrefix, rl.Visitors())
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:ff::1]:443", ""),
+		"over the cap the prefix is served from its overflow shard")
+	require.Equal(t, perPrefix, rl.Visitors(), "a prefix at its cap adds no table entries")
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "[2001:db8:1:fe::1]:443", ""),
+		"the overflow shard has one burst for the whole prefix")
+
+	// IPv4: /24 is the coarse prefix.
+	for i := range perPrefix {
+		require.Equal(t, http.StatusOK, hit(h, fmt.Sprintf("198.51.100.%d:1", i), ""))
+	}
+	require.Equal(t, 2*perPrefix, rl.Visitors())
+	require.Equal(t, http.StatusOK, hit(h, "198.51.100.200:1", ""))
+	require.Equal(t, 2*perPrefix, rl.Visitors())
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "198.51.100.201:1", ""))
+
+	// Overflow shards are bounded: hammering many prefixes never grows the
+	// table past the cap or the shard map past its fixed size.
+	for i := range 2000 {
+		hit(h, fmt.Sprintf("[2001:db8:%x:1::1]:443", i), "")
+	}
+	require.LessOrEqual(t, rl.Visitors(), maxVisitors)
+	require.LessOrEqual(t, rl.OverflowShards(), 256)
 }
