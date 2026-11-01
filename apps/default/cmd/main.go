@@ -74,6 +74,8 @@ func runService(ctx context.Context) error {
 		log.WithError(err).Fatal("main -- could not connect to the chain")
 	}
 	defer backend.Close()
+	// Readiness also requires the node: nothing is served without it.
+	svc.AddHealthCheck(health.ChainChecker{Head: backend})
 
 	addrs, err := chain.LoadAddresses(cfg.AddressesFile)
 	if err != nil {

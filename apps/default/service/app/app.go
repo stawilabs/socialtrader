@@ -34,6 +34,14 @@ import (
 	"github.com/stawilabs/socialtrader/apps/default/spec"
 	"github.com/stawilabs/socialtrader/pkg/chain"
 	"github.com/stawilabs/socialtrader/pkg/connectserver"
+	"github.com/stawilabs/socialtrader/pkg/httpx"
+)
+
+// Edge defaults: the limiter is per client over the whole surface.
+const (
+	defaultRateLimitRPS   = 30
+	defaultRateLimitBurst = 60
+	defaultMaxVisitors    = 10_000
 )
 
 // NamespaceTenancyAccess is the Keto namespace of tenancy membership.
@@ -136,6 +144,10 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 	if err != nil {
 		return nil, err
 	}
+	handler, err = edge(cfg, handler)
+	if err != nil {
+		return nil, err
+	}
 
 	opts := []frame.Option{
 		frame.WithHTTPHandler(handler),
@@ -151,6 +163,23 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 	opts = append(opts, frame.WithRegisterSubscriber(
 		cfg.QueueChatRoomEventsName, cfg.QueueChatRoomEventsURI, queues.NewChatFactsHandler(link)))
 	return opts, nil
+}
+
+// edge wraps the mux with the exact CORS allowlist and the proxy-aware
+// rate limiter.
+func edge(cfg *aconfig.SocialTraderConfig, h http.Handler) (http.Handler, error) {
+	trusted, err := httpx.ParseCIDRs(cfg.TrustedProxyCIDRs)
+	if err != nil {
+		return nil, err
+	}
+	var origins []string
+	for _, o := range strings.Split(cfg.CORSOrigins, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			origins = append(origins, o)
+		}
+	}
+	limiter := httpx.NewRateLimiter(defaultRateLimitRPS, defaultRateLimitBurst, trusted, defaultMaxVisitors)
+	return limiter.Middleware(httpx.NewCORS(origins)(h)), nil
 }
 
 // bookReaders builds one reader per market with a book, over the shared backend.
