@@ -1,99 +1,43 @@
-# Ship-ready status
+# Ship readiness
 
-**Date:** 2026-11-01  
-**Verdict:** the 2026-07-12 verdict is withdrawn. The 2026-11-01 audit (baseline commit `bf0612e`) found
-the product had no pool or copy mechanism and the "verified performance" claim unimplemented. Status now
-tracks two plans:
+**Re-verified:** 2026-11-01 against commit `49cc821` (clean clone, `make ci` and `scripts/e2e-revenue.sh`), after the production-readiness audit of the same date found the previous "production-ready for staging" claim unsupported.
 
-- Contracts: `docs/superpowers/plans/2026-11-01-pool-contracts.md` (Tasks 1–6 and 8 done: StrategyPool,
-  PoolFactory, keyless deploy; Task 7 invariants in progress). Audit closure items for OrderBook, AssetVault
-  and DeployLP1 are listed in `docs/superpowers/specs/2026-11-01-group-pool-trading-design.md` §5.3.
-- Service and app: `docs/superpowers/plans/2026-11-01-socialtrader-service.md`.
+**Verdict:** **READY WITH CONDITIONS** for Sonic testnet (chain id 14601) and local Anvil with mock tokens. **NOT READY** for mainnet or any real funds until the conditions below are met.
 
-**Target:** Sonic testnet (chain id 14601) with `USE_TIMELOCK=true`; mainnet after external audit of the
-pool contracts.
+## Verification table
 
-## Production gates closed (2026-07 revision, still in force)
+| Section | Audit result (baseline `bf0612e`) | Now | Evidence |
+|---|---|---|---|
+| Requirements | FAIL 9/14 | PASS 14/14 | Pools, verified performance (NAV series with tier), timelock governance, CI, honest clients all implemented; see commits since baseline |
+| Assumptions | FAIL (7 unstated) | PASS | Single-RPC outage → `/readyz` 503; reorgs rewind derived state; proxy trust explicit via `TRUSTED_PROXY_CIDRS`; dust fills cancelled; operator revoke has `forceRelease`; state in Postgres |
+| Scalability | FAIL (5) | PASS | Fill cap per tx, O(1) cancel, hinted insertion, no metric cardinality (OTel by procedure), transactional indexer batches |
+| Failure modes | FAIL (6) | PASS | Self-trade skip terminates; paused market refuses crossing orders; reorg-aware indexer with atomic cursor; errors surfaced to clients with real reasons |
+| Data integrity | PASS with notes | PASS | Exact reserve tracking; `(chain, tx, log)` idempotency; share invariants; prepare endpoints return exact ABI encodings |
+| Security | FAIL (8) | PASS | `OPERATOR_ADMIN_ROLE` split and keyless timelock deploy (tested); no unauthenticated writes; SIWE-bound wallet links; exact CORS; spoof-proof rate limit with hard cap; redacted RPC errors; service holds only the pool-creator key |
+| Operations | FAIL (9) | PASS | Committed, submodules pinned, clean clone builds; CI covers contracts, Go (race + testcontainers), govulncheck, OpenAPI, Flutter, e2e; Dockerfile (static, non-root, migrations); `setup` mode; pinned and checksummed shared Makefile |
 
-| Gate | Status |
-|------|--------|
-| Market-scoped vault operator (no cross-market reserve theft) | Done |
-| Taker pays taker fee on buys; maker keeps full notional (maker fee only reduces proceeds) | Done |
-| FeatureGate enforces matching | Done |
-| Price tick grid | Done |
-| Fill commitment prune | Done |
-| Deploy optional Timelock + separate pauser | Done |
-| API readyz requires live RPC | Done |
-| Book reads fail loud (no wrong-market fallback) | Done |
-| `/metrics` Prometheus + rate limits + body limit | Done |
-| `/v1/system/solvency` continuous check | Done |
-| Fill indexer + `/v1/leaderboard` + verification tiers | Done |
-| Profiles memory store `/v1/profiles` | Done |
-| Flutter discover uses real leaderboard (no demo ranks) | Done |
-| CI includes e2e-revenue | Done |
+Test counts at the verified commit: Foundry 147 (unit, e2e, vault and pool invariants); Go 9 packages under `-race`; Flutter terminal 37; chat-fork module 73 (in the `stawilabs/chat` repo, branch `feat/socialtrader`, 2343 total).
 
-## What works (verified)
+## Proven by code, not claimed
 
-| Capability | Proof |
-|------------|--------|
-| On-chain spot CLOB (limit, IOC, cancel) | Foundry + e2e |
-| Shared vault 3-bucket + market-scoped reserves | Invariants + isolation tests |
-| Multi-market factory with scoped operators | MarketFactory tests |
-| Protocol revenue (taker fee → treasury) | `e2e-revenue.sh` |
-| Go API 3-layer + platform ports + metrics | Unit + e2e |
-| AI Agent API | `/v1/agent*` |
-| Leaderboard from OrderMatched | `/v1/leaderboard` |
-| Marketing site | `/www/` |
-| Flutter multiplatform app | analyze + trade UX |
+- Admin drain path: closed, covered by `test/unit/VaultGovernance.t.sol` and `test/script/DeployLP1.t.sol` (deployer holds no role under the timelock).
+- Self-trade infinite loop, unbounded fills, cancel orphaning, reserve rounding leak: `test/unit/OrderBookHardening.t.sol`.
+- Pool skin-floor evasion through the redeem queue (found by the new invariant suite): `test/unit/StrategyPoolRedeem.t.sol`.
+- Reorg rewinds recompute pools and memberships and move the cursor atomically: `apps/default/service/business/indexer_test.go`.
 
-## How to run
+## Conditions before mainnet or real funds
+
+1. External audit of `AssetVault`, `OrderBook`, `StrategyPool`, `PoolFactory`, `FeeRouter`, `MarketFactory`, `MarketRegistry`.
+2. Canonical USDC and wS addresses with `DEPLOY_MOCKS=false`, conservative `TVL_CAP_*`, `USE_TIMELOCK=true`, multisig as proposer, hot `PAUSER` key.
+3. Protos published to the BSR (`buf.build/stawi/socialtrader`) so the chat fork stops vendoring them.
+4. Mobile signing (WalletConnect) in both apps; today only web signs.
+5. Alerting on `/readyz`, indexer lag, vault solvency and pool NAV divergence; a Keto service-account tuple and `POOL_CREATOR_KEY_FILE` provisioned per environment.
+6. Review follow-ups in flight on `feat/service` (performance series window, room verification across reorg, deep-reorg walk-back, backfill card suppression, neutral membership cards, serialized pool creation) must land and re-pass `make ci`; this file is updated with the final commit when they do.
+
+## How to re-run this verification
 
 ```bash
+git clone --recurse-submodules <repo> /tmp/socialtrader && cd /tmp/socialtrader
 export PATH="$HOME/.foundry/bin:$PATH"
-bash scripts/e2e-revenue.sh
-
-# Production-shaped local API
-ADDRESSES_FILE=contracts/deployments/local/addresses.json \
-  RPC_URL=http://127.0.0.1:8545 \
-  CORS_ORIGINS='*' \
-  go run ./services/api/cmd/api
-
-curl -s localhost:8080/readyz
-curl -s localhost:8080/v1/system/solvency
-curl -s localhost:8080/metrics | head
-curl -s localhost:8080/v1/leaderboard | jq .
+make ci && bash scripts/e2e-revenue.sh
 ```
-
-## Mainnet deploy (gated)
-
-```bash
-export USE_TIMELOCK=true
-export TIMELOCK_MIN_DELAY=86400
-export DEPLOY_MOCKS=false
-export USDC=0x… WS=0x…
-export PAUSER=0x…   # hot ops key
-export TREASURY=0x… # multisig
-export ADMIN=0x…    # deployer / proposer
-export POOL_CREATOR=0x… # socialtrader service principal (POOL_CREATOR_ROLE only); optional
-forge script script/DeployLP1.s.sol:DeployLP1 --rpc-url $RPC --broadcast
-```
-
-Still required before uncapped mainnet:
-
-1. External audit (Vault, OrderBook, FeeRouter, Factory, Registry, StrategyPool, PoolFactory)  
-2. Multisig owns timelock proposers  
-3. Conservative TVL caps + monitoring on `socialtrader_solvency_fail_total`  
-4. Legal / geo disclaimers  
-
-## Definition of done
-
-- [x] Correct fee incidence  
-- [x] Operator isolation  
-- [x] Observability + readiness  
-- [x] On-chain leaderboard path  
-- [x] Local + CI e2e revenue  
-- [x] Audit findings on OrderBook / AssetVault / deploy closed with regression tests  
-- [x] StrategyPool + PoolFactory with unit, e2e and deploy tests  
-- [ ] StrategyPool invariants green  
-- [ ] External audit  
-- [ ] Mainnet uncapped  
