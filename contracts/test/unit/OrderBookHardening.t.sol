@@ -350,4 +350,22 @@ contract OrderBookHardeningTest is Test {
         (uint128[] memory bp, uint128[] memory bs, uint128[] memory ap, uint128[] memory asz) = book.topOfBook(limit);
         return (ap, asz, bp, bs);
     }
+
+    // ------------------------------------------------------------------
+    // Dust rule applies to the maker's remainder only, never to a taker's remainder
+    // ------------------------------------------------------------------
+
+    function test_dust_takerRemainderDoesNotCancelMaker() public {
+        uint128 lowPrice = 99;
+        vm.startPrank(bob);
+        book.placeLimit(false, lowPrice, 2e22);
+        uint64 maker2 = book.placeLimit(false, lowPrice, 2e22);
+        vm.stopPrank();
+        // taker takes maker1 fully and is left with one dust lot that would round to zero quote against maker2
+        vm.prank(alice);
+        book.placeIoc(true, lowPrice, 2e22 + 1e16, MAX_LEVELS);
+        (,,, uint128 rem, bool active) = book.getOrder(maker2);
+        assertTrue(active, "maker2 must survive a taker's dust remainder");
+        assertEq(rem, 2e22);
+    }
 }

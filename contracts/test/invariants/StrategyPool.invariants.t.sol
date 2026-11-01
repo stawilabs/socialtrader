@@ -19,13 +19,18 @@ contract StrategyPoolInvariants is PoolFixture {
         handler = new StrategyPoolHandler(pool, book, vault, usdc, wS, leader, mm, members, 1_000_000e6);
 
         targetContract(address(handler));
-        bytes4[] memory selectors = new bytes4[](6);
+        bytes4[] memory selectors = new bytes4[](11);
         selectors[0] = handler.deposit.selector;
         selectors[1] = handler.redeem.selector;
         selectors[2] = handler.settleQueue.selector;
         selectors[3] = handler.cancelQueued.selector;
         selectors[4] = handler.leaderBuy.selector;
         selectors[5] = handler.leaderSell.selector;
+        selectors[6] = handler.washTrade.selector;
+        selectors[7] = handler.strangerSellsInventory.selector;
+        selectors[8] = handler.strangerCancelsForRedeems.selector;
+        selectors[9] = handler.cancelSpam.selector;
+        selectors[10] = handler.replaceLeader.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 
@@ -47,13 +52,17 @@ contract StrategyPoolInvariants is PoolFixture {
         );
     }
 
-    function invariant_leaderSkinHoldsWhenMembersPresent() public view {
+    /// @dev The skin floor is enforced on every member deposit and every leader exit. The one legitimate way
+    ///      below it is governance replacing the leader with someone who holds fewer shares (exits must never
+    ///      freeze); while the floor is breached no member deposit may succeed.
+    function invariant_leaderSkinHoldsOrNoMemberDepositsSinceReplacement() public view {
         uint256 total = pool.totalShares();
-        uint256 leaderShares = pool.shares(leader);
+        uint256 leaderShares = pool.shares(pool.leader());
         if (total == 0 || leaderShares == total) return;
-        assertGe(
-            leaderShares * 10_000, uint256(pool.minLeaderSkinBps()) * total, "leader below skin floor with members"
-        );
+        bool holds = leaderShares * 10_000 >= uint256(pool.minLeaderSkinBps()) * total;
+        if (!holds) {
+            assertEq(handler.memberDepositsSinceReplace(), 0, "member deposited while the leader was below the floor");
+        }
     }
 
     function invariant_vaultSolvencyHolds() public view {
@@ -67,5 +76,18 @@ contract StrategyPoolInvariants is PoolFixture {
             vault.totalUserLiability(address(wS)) + vault.protocolFees(address(wS)),
             "wS: held != owed"
         );
+    }
+
+    function invariant_queueHeadNeverPassesLength() public view {
+        assertLe(pool.queueHead(), pool.queueLength(), "queue head ran past the queue");
+    }
+
+    /// @dev The mark can never jump more than the per-block cap away from the last printed trade's trend:
+    ///      between two blocks it moves at most MAX_MARK_MOVE_CAP_BPS, so it stays within the fuzzer's price range.
+    function invariant_markWithinTradedRange() public view {
+        uint256 m = pool.mark();
+        if (m == 0) return;
+        assertGe(m, 1_000_000 * 9500 / 10_000, "mark below the lowest tradable price minus one step");
+        assertLe(m, 4_000_000 * 10_500 / 10_000, "mark above the highest tradable price plus one step");
     }
 }

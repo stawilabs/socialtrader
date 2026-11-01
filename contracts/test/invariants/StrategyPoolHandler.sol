@@ -20,11 +20,16 @@ contract StrategyPoolHandler is Test {
     MockERC20 public wS;
     address public leader;
     address public mm;
+    address public washA = address(0xA77A);
+    address public washB = address(0xA77B);
+    address public stranger = address(0x57A7);
 
     /// @dev Everyone who may hold shares: leader first, then members.
     address[] public actors;
 
     uint256 public totalDeposited;
+    /// @dev Member (non-leader) deposits accepted since the last leader replacement.
+    uint256 public memberDepositsSinceReplace;
     uint256 public totalPaidOut;
     uint256 public totalFees;
     /// @dev Quote minted to `mm` by the handler; mm's realised loss is minted - current holdings.
@@ -78,8 +83,9 @@ contract StrategyPoolHandler is Test {
         usdc.mint(who, amount);
         vm.startPrank(who);
         usdc.approve(address(pool), amount);
-        try pool.deposit(amount, who) {
+        try pool.deposit(amount, who, 0) {
             totalDeposited += amount;
+            if (who != pool.leader()) memberDepositsSinceReplace++;
         } catch {}
         vm.stopPrank();
     }
@@ -91,7 +97,7 @@ contract StrategyPoolHandler is Test {
         uint256 amount = bound(shareSeed, 1, available);
         vm.recordLogs();
         vm.prank(who);
-        try pool.redeem(amount, who) {} catch {}
+        try pool.redeem(amount, who, 0) {} catch {}
         _accountRedeemed();
     }
 
@@ -122,7 +128,7 @@ contract StrategyPoolHandler is Test {
 
     /// @dev mm rests an ask for exactly `amount`, the leader lifts it IOC; any residual mm order is cancelled.
     function leaderBuy(uint256 amountSeed, uint256 priceSeed) external {
-        uint128 price = _price(priceSeed);
+        uint128 price = _leaderPrice(priceSeed);
         (uint256 freeQuote,,) = vault.balanceOf(address(pool), address(usdc));
         // taker fee is 10 bps; leave headroom so the IOC does not fail on the fee
         uint256 maxBase = freeQuote * 1e18 / price * 990 / 1000;
@@ -137,7 +143,7 @@ contract StrategyPoolHandler is Test {
         } catch {
             return;
         }
-        vm.prank(leader);
+        vm.prank(pool.leader());
         try pool.placeIoc(true, price, amount, 5) {} catch {}
         vm.prank(mm);
         try book.cancel(askId) {} catch {}
@@ -145,7 +151,7 @@ contract StrategyPoolHandler is Test {
 
     /// @dev mm rests a bid for exactly `amount`, the leader hits it IOC; any residual mm order is cancelled.
     function leaderSell(uint256 amountSeed, uint256 priceSeed) external {
-        uint128 price = _price(priceSeed);
+        uint128 price = _leaderPrice(priceSeed);
         (uint256 freeBase,,) = vault.balanceOf(address(pool), address(wS));
         uint128 amount = _lots(amountSeed, freeBase);
         if (amount == 0) return;
@@ -158,10 +164,106 @@ contract StrategyPoolHandler is Test {
         } catch {
             return;
         }
-        vm.prank(leader);
+        vm.prank(pool.leader());
         try pool.placeIoc(false, price, amount, 5) {} catch {}
         vm.prank(mm);
         try book.cancel(bidId) {} catch {}
+    }
+
+    // ------------------------------------------------------------------
+    // Adversaries: wash trades, hostile inventory sales, queue spam, leader replacement
+    // ------------------------------------------------------------------
+
+    /// @dev Two unrelated wallets print a trade at any price in range, then time moves on so the mark may follow.
+    function washTrade(uint256 priceSeed, uint256 blocksSeed) external {
+        uint128 price = _price(priceSeed);
+        uint128 amount = uint128(bound(priceSeed >> 8, 1, 100)) * uint128(LOT) * 100; // 1..100 wS
+        usdc.mint(washA, uint256(amount) * price / 1e18 + 1e6);
+        wS.mint(washB, amount);
+        vm.startPrank(washA);
+        usdc.approve(address(vault), type(uint256).max);
+        vault.deposit(address(usdc), uint256(amount) * price / 1e18 + 1e6);
+        uint64 bidId;
+        try book.placeLimit(true, price, amount) returns (uint64 id) {
+            bidId = id;
+        } catch {
+            vm.stopPrank();
+            return;
+        }
+        vm.stopPrank();
+        vm.startPrank(washB);
+        wS.approve(address(vault), type(uint256).max);
+        vault.deposit(address(wS), amount);
+        try book.placeIoc(false, price, amount, 5) {} catch {}
+        vm.stopPrank();
+        vm.prank(washA);
+        try book.cancel(bidId) {} catch {}
+        vm.roll(block.number + bound(blocksSeed, 0, 3));
+        try pool.pokeMark() {} catch {}
+    }
+
+    /// @dev A stranger waits out the grace and sells inventory at a hostile price; the band must stop them.
+    function strangerSellsInventory(uint256 priceSeed, uint256 amountSeed) external {
+        uint128 price = _price(priceSeed);
+        (uint256 freeBase,,) = vault.balanceOf(address(pool), address(wS));
+        uint128 amount = _lots(amountSeed, freeBase);
+        if (amount == 0) return;
+        _ensureMmQuote(uint256(amount) * price / 1e18 + 1e6);
+        vm.prank(mm);
+        uint64 bidId;
+        try book.placeLimit(true, price, amount) returns (uint64 id) {
+            bidId = id;
+        } catch {
+            return;
+        }
+        vm.warp(block.timestamp + 24 hours + 1);
+        vm.prank(stranger);
+        try pool.sellInventoryForRedeems(amount, price, 5) {} catch {}
+        vm.prank(mm);
+        try book.cancel(bidId) {} catch {}
+    }
+
+    function strangerCancelsForRedeems(uint64 orderSeed) external {
+        vm.warp(block.timestamp + 24 hours + 1);
+        vm.prank(stranger);
+        try pool.cancelForRedeems(uint64(bound(orderSeed, 1, 64))) {} catch {}
+    }
+
+    /// @dev Queue then cancel repeatedly to leave dead slots in front of live requests.
+    function cancelSpam(uint256 actorSeed, uint256 rounds) external {
+        address who = _actor(actorSeed);
+        uint256 available = pool.shares(who) - pool.queuedShares(who);
+        if (available == 0) return;
+        rounds = bound(rounds, 1, 8);
+        for (uint256 i = 0; i < rounds; i++) {
+            vm.recordLogs();
+            vm.prank(who);
+            try pool.redeem(available, who, 0) returns (uint256 paid) {
+                if (paid != 0) {
+                    _accountRedeemed();
+                    return; // it was paid, nothing to cancel
+                }
+            } catch {
+                return;
+            }
+            uint256 idx = pool.queueLength() - 1;
+            vm.prank(who);
+            try pool.cancelQueued(idx) {} catch {}
+        }
+    }
+
+    /// @dev Governance swaps the leader for another actor (pause, replace, unpause).
+    function replaceLeader(uint256 actorSeed) external {
+        address next = _actor(actorSeed);
+        if (next == pool.leader()) return;
+        address admin = pool.admin();
+        vm.startPrank(admin);
+        pool.setPaused(true);
+        try pool.replaceLeader(next) {
+            memberDepositsSinceReplace = 0;
+        } catch {}
+        pool.setPaused(false);
+        vm.stopPrank();
     }
 
     // ------------------------------------------------------------------
@@ -177,6 +279,18 @@ contract StrategyPoolHandler is Test {
             totalPaidOut += assets;
             totalFees += fee;
         }
+    }
+
+    /// @dev Leader trades must sit within the 20% band around the stored mark; pick inside 15%.
+    function _leaderPrice(uint256 seed) internal view returns (uint128) {
+        uint256 m = pool.mark();
+        if (m == 0) return _price(seed);
+        uint256 lo = m * 8500 / 10_000;
+        uint256 hi = m * 11_500 / 10_000;
+        uint256 p = bound(seed, lo, hi);
+        p -= p % TICK;
+        if (p < lo) p += TICK;
+        return uint128(p);
     }
 
     function _price(uint256 seed) internal pure returns (uint128) {
