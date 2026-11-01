@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"strings"
 	"time"
 
 	socialtraderv1 "buf.build/gen/go/stawi/socialtrader/protocolbuffers/go/socialtrader/v1"
@@ -341,8 +342,10 @@ type batch struct {
 	// blockHashes are the hashes the logs were read from, by block.
 	blockHashes map[uint64]common.Hash
 	pools       []*models.Pool
-	events      []eventWrite
-	fills       []*models.Fill
+	// orphan are live pools that lose their room to a pool in this batch.
+	orphan []string
+	events []eventWrite
+	fills  []*models.Fill
 }
 
 // eventWrite is one pool event with the rows derived from it.
@@ -367,6 +370,11 @@ func (ix *Indexer) indexRange(ctx context.Context, start, end, head uint64, head
 	var emitted []*models.PoolEvent
 	err = ix.repos.Store.Transaction(ctx, func(ctx context.Context, w repository.IndexWriter) error {
 		emitted = emitted[:0]
+		for _, addr := range b.orphan {
+			if werr := w.OrphanPool(ctx, addr); werr != nil {
+				return fmt.Errorf("orphan pool %s: %w", addr, werr)
+			}
+		}
 		for _, p := range b.pools {
 			if werr := w.UpsertPool(ctx, p); werr != nil {
 				return fmt.Errorf("upsert pool %s: %w", p.Address, werr)
@@ -471,6 +479,9 @@ func (ix *Indexer) gather(ctx context.Context, start, end uint64) (*batch, error
 			if cerr != nil {
 				return nil, cerr
 			}
+			if loser := ix.resolveRoomCollision(ctx, pool, created); loser != "" {
+				b.orphan = append(b.orphan, loser)
+			}
 			b.pools = append(b.pools, pool)
 			b.events = append(b.events, ew)
 			created[common.HexToAddress(pool.Address)] = pool
@@ -522,6 +533,41 @@ func (ix *Indexer) gather(ctx context.Context, start, end uint64) (*batch, error
 	return b, nil
 }
 
+// resolveRoomCollision keeps one live pool per room. When pool's room is
+// held by another live pool (in the database or earlier in this batch), the
+// newer creation (block, then log index) stays live and the other is
+// orphaned with its trust dropped. It returns the address to orphan, or ""
+// when pool itself loses (it is then written orphaned).
+func (ix *Indexer) resolveRoomCollision(ctx context.Context, pool *models.Pool, created map[common.Address]*models.Pool) string {
+	if pool.RoomRef == "" {
+		return ""
+	}
+	var holder *models.Pool
+	for _, c := range created {
+		if c.RoomRef == pool.RoomRef && !c.Orphaned && !strings.EqualFold(c.Address, pool.Address) {
+			holder = c
+		}
+	}
+	if holder == nil {
+		existing, err := ix.repos.Pools.GetByRoomRef(ctx, pool.RoomRef)
+		if err != nil || strings.EqualFold(existing.Address, pool.Address) {
+			return ""
+		}
+		holder = existing
+	}
+	poolIsNewer := pool.CreatedBlock > holder.CreatedBlock ||
+		(pool.CreatedBlock == holder.CreatedBlock && pool.CreatedLogIndex > holder.CreatedLogIndex)
+	log := util.Log(ctx).WithFields(map[string]any{"room_ref": pool.RoomRef, "pool": pool.Address, "holder": holder.Address})
+	if poolIsNewer {
+		log.Warn("indexer -- room already held by a live pool; the older holder is orphaned")
+		holder.Orphaned, holder.RoomVerified = true, false
+		return holder.Address
+	}
+	log.Warn("indexer -- room already held by a newer live pool; this pool stays orphaned")
+	pool.Orphaned, pool.RoomVerified = true, false
+	return ""
+}
+
 // gatherPoolCreated decodes a PoolCreated log and snapshots the new pool.
 func (ix *Indexer) gatherPoolCreated(ctx context.Context, lg types.Log) (*models.Pool, eventWrite, error) {
 	created, err := chain.DecodePoolCreated(lg)
@@ -533,11 +579,12 @@ func (ix *Indexer) gatherPoolCreated(ctx context.Context, lg types.Log) (*models
 		return nil, eventWrite{}, fmt.Errorf("%w: snapshot %s: %w", ErrChainUnavailable, created.Pool.Hex(), err)
 	}
 	pool := &models.Pool{
-		Address:      created.Pool.Hex(),
-		MarketID:     created.MarketID.Hex(),
-		Leader:       created.Leader.Hex(),
-		RoomRef:      created.RoomRef,
-		CreatedBlock: created.Block,
+		Address:         created.Pool.Hex(),
+		MarketID:        created.MarketID.Hex(),
+		Leader:          created.Leader.Hex(),
+		RoomRef:         created.RoomRef,
+		CreatedBlock:    created.Block,
+		CreatedLogIndex: created.LogIndex,
 	}
 	applySnapshot(pool, &snap)
 	ew := eventWrite{

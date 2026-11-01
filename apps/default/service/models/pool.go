@@ -21,6 +21,8 @@ type Pool struct {
 	MaxTvlQuote       string `gorm:"type:varchar(80)"`
 	Paused            bool
 	CreatedBlock      uint64
+	// CreatedLogIndex orders pools created in the same block.
+	CreatedLogIndex uint
 	// RoomVerified is true only when the service itself bound the pool to
 	// RoomRef after checking that the creator ran the room. Pools the indexer
 	// discovers on chain stay unverified and get no cards.
