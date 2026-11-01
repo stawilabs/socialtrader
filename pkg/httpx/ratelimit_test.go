@@ -370,3 +370,50 @@ func TestRateLimit_ReclaimIsConstantTime(t *testing.T) {
 	require.Equal(t, 1, rl.Walked()-walked)
 	require.Equal(t, 59+perPrefix, rl.Visitors(), "one of the prefix's entries was reclaimed, not another prefix's")
 }
+
+func TestRateLimit_GlobalEvictionSkipsUnrefilledOldest(t *testing.T) {
+	// 0.1 rps, burst 2. A spends both tokens (refills in 20s); B spends one
+	// (refills in 10s). A was seen first, so it sits at the LRU head.
+	rl := httpx.NewRateLimiter(0.1, 2, nil, 2)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	rl.SetClock(func() time.Time { return now })
+	h := rl.Middleware(okHandler())
+	require.Equal(t, http.StatusOK, hit(h, "203.0.1.1:1", ""))
+	require.Equal(t, http.StatusOK, hit(h, "203.0.1.1:2", ""))
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.1.1:3", ""), "A is throttled")
+	now = now.Add(time.Second)
+	require.Equal(t, http.StatusOK, hit(h, "203.0.2.1:1", ""))
+	require.Equal(t, 2, rl.Visitors())
+
+	// 12s on: both are past the grace; A has 1.2 tokens (not refilled), B is
+	// full. An old throttled head must not shield the refilled entry behind
+	// it: B is evicted for the newcomer, A stays and stays throttled.
+	now = now.Add(12 * time.Second)
+	require.Equal(t, http.StatusOK, hit(h, "203.0.3.1:1", ""))
+	require.Equal(t, 2, rl.Visitors())
+	require.True(t, rl.Tabled("203.0.3.1"), "the newcomer got a real table slot")
+	require.False(t, rl.Tabled("203.0.2.1"), "the refilled entry behind the head was evicted")
+	require.True(t, rl.Tabled("203.0.1.1"), "the throttled head was skipped, not evicted")
+	require.Equal(t, http.StatusOK, hit(h, "203.0.1.1:4", ""), "A's one regained token")
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.1.1:5", ""), "A's limit was never reset")
+}
+
+func TestRateLimit_GlobalEvictionWalkIsBounded(t *testing.T) {
+	// Forty old, throttled, unrefilled entries: the eviction walk inspects at
+	// most 32 of them before giving up and serving the newcomer from overflow.
+	rl := httpx.NewRateLimiter(0.1, 2, nil, 40)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	rl.SetClock(func() time.Time { return now })
+	h := rl.Middleware(okHandler())
+	for i := range 40 {
+		addr := fmt.Sprintf("10.%d.%d.1:1", i/256, i%256)
+		hit(h, addr, "")
+		hit(h, addr, "")
+	}
+	now = now.Add(5 * time.Second) // past the grace, nothing refilled
+	walked := rl.Walked()
+	require.Equal(t, http.StatusOK, hit(h, "198.51.100.1:1", ""), "served from overflow")
+	require.LessOrEqual(t, rl.Walked()-walked, 32)
+	require.Equal(t, 40, rl.Visitors())
+	require.False(t, rl.Tabled("198.51.100.1"))
+}

@@ -607,9 +607,9 @@ func (s *IndexerTestSuite) TestIndexer_UnorphanCollisionDoesNotStallBatch() {
 	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
 		f := s.fixture(t, dep, 20)
 		f.chain.pools[pool2Addr] = f.chain.pools[poolAddr]
-		f.seedCreatedAndDeposit() // pool A, room-1, block 10
+		f.seedCreatedAndDeposit() // pool A, room-1, block 10; never verified here:
+		// this test is the neither-verified path, where chain order decides.
 		require.NoError(t, f.indexer.Poll(f.ctx))
-		require.NoError(t, f.repos.Pools.SetRoomVerified(f.ctx, poolAddr.Hex(), true))
 
 		// Reorg: A's creation is gone; B takes room-1 at the same block.
 		f.chain.removeLogsAt(10)
@@ -683,5 +683,31 @@ func (s *IndexerTestSuite) TestIndexer_UnverifiedNewcomerNeverDisplacesVerifiedH
 		block, _, err := f.repos.Cursors.Get(f.ctx, business.IndexCursorName)
 		require.NoError(t, err)
 		require.Equal(t, uint64(30), block)
+	})
+}
+
+func (s *IndexerTestSuite) TestIndexer_InBatchVerifiedHolderNotDisplaced() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.chain.pools[pool2Addr] = f.chain.pools[poolAddr]
+		f.seedCreatedAndDeposit() // pool A, room-1, block 10 log 0
+		require.NoError(t, f.indexer.Poll(f.ctx))
+		require.NoError(t, f.repos.Pools.SetRoomVerified(f.ctx, poolAddr.Hex(), true))
+
+		// A reorg rewinds past A's creation; the replacement history re-creates
+		// A (same room and leader) and adds an unverified, chain-newer B for
+		// the same room in the very same block, so both land in one batch.
+		f.chain.addLog(packEvent(chain.PoolFactoryABI().Events["PoolCreated"], factoryAddr, 10, 1,
+			[]common.Hash{addrTopic(pool2Addr), marketHash, addrTopic(leaderAddr)}, "room-1"))
+		f.chain.reorg(10)
+		require.NoError(t, f.indexer.Poll(f.ctx))
+
+		live, err := f.repos.Pools.GetByRoomRef(f.ctx, "room-1")
+		require.NoError(t, err)
+		require.Equal(t, poolAddr.Hex(), common.HexToAddress(live.Address).Hex(),
+			"a verified pool re-indexed in the same batch is never displaced on chain ordering alone")
+		require.True(t, live.RoomVerified, "and it keeps its trust")
+		_, err = f.repos.Pools.GetByAddress(f.ctx, pool2Addr.Hex())
+		require.True(t, data.ErrorIsNoRows(err), "the unverified newcomer is orphaned")
 	})
 }

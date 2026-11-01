@@ -18,6 +18,9 @@ type PoolRepository interface {
 	// cap, paused) by address.
 	Upsert(ctx context.Context, p *models.Pool) error
 	GetByAddress(ctx context.Context, address string) (*models.Pool, error)
+	// GetByAddressAny returns the row even when the pool is orphaned, for the
+	// indexer to carry a verified binding into a re-index.
+	GetByAddressAny(ctx context.Context, address string) (*models.Pool, error)
 	GetByRoomRef(ctx context.Context, roomRef string) (*models.Pool, error)
 	// ListActive returns every pool ordered by creation block.
 	ListActive(ctx context.Context) ([]*models.Pool, error)
@@ -47,6 +50,15 @@ func (r *poolRepository) Upsert(ctx context.Context, p *models.Pool) error {
 func (r *poolRepository) GetByAddress(ctx context.Context, address string) (*models.Pool, error) {
 	var row models.Pool
 	err := r.Pool().DB(ctx, true).Where("address = ? AND orphaned = false", lowerAddr(address)).First(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *poolRepository) GetByAddressAny(ctx context.Context, address string) (*models.Pool, error) {
+	var row models.Pool
+	err := r.Pool().DB(ctx, true).Where("address = ?", lowerAddr(address)).First(&row).Error
 	if err != nil {
 		return nil, err
 	}

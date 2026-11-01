@@ -22,6 +22,9 @@ const evictionGrace = time.Second
 // than only when it is full.
 const idleExpiry = 10 * time.Minute
 
+// maxEvictionWalk bounds how many LRU entries one global eviction inspects.
+const maxEvictionWalk = 32
+
 const (
 	// overflowShards is the fixed number of overflow buckets, chosen by a hash
 	// of the client's coarse prefix, so overflow state is bounded and one
@@ -80,6 +83,14 @@ func NewRateLimiter(rps float64, burst int, trusted []*net.IPNet, maxVisitors in
 		rps: rate.Limit(rps), burst: burst, trusted: trusted, maxVisitors: maxVisitors,
 		visitors: map[string]*list.Element{}, order: list.New(), prefixes: map[string]*list.List{}, now: time.Now,
 	}
+}
+
+// Tabled reports whether key currently holds a table entry (tests).
+func (l *RateLimiter) Tabled(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.visitors[key]
+	return ok
 }
 
 // Walked is the number of table elements eviction and reclaim have inspected.
@@ -238,15 +249,26 @@ func (l *RateLimiter) allow(key string) bool {
 			// shard.
 			return l.overflowFor(prefix).AllowN(now, 1)
 		}
-		// Evict the least recently seen, but never a visitor seen within the
-		// grace period: churned addresses may fill the table, they may not
-		// reset an active (possibly throttled) bucket.
-		for len(l.visitors) >= l.maxVisitors {
-			oldest := l.order.Front()
-			if oldest == nil || !l.evictable(oldest.Value.(*visitor), now) {
-				break
+		// Evict the least recently seen evictable entry. An old entry whose
+		// bucket has not refilled is skipped, not evicted (eviction never
+		// resets a limit) and does not shield the entries behind it; the walk
+		// stops at the first entry within the grace window (everything after
+		// it is fresher) or after maxEvictionWalk inspections.
+		if len(l.visitors) >= l.maxVisitors {
+			inspected := 0
+			for el := l.order.Front(); el != nil && inspected < maxEvictionWalk; {
+				next := el.Next()
+				v := el.Value.(*visitor)
+				if now.Sub(v.seen) < evictionGrace {
+					break
+				}
+				inspected++
+				if l.evictable(v, now) {
+					l.remove(el)
+					break
+				}
+				el = next
 			}
-			l.remove(oldest)
 		}
 		if len(l.visitors) >= l.maxVisitors {
 			// The cap is a hard invariant: with nothing evictable the
