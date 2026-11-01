@@ -78,11 +78,15 @@ void main() {
     });
 
     test('connect fails with a clear error when the relay never answers', () async {
+      var attempts = 0;
       final b = WalletConnectBackend(
         projectId: 'pid',
         contextResolver: () => null,
         initTimeout: const Duration(milliseconds: 50),
-        createModal: () => Completer<ReownAppKitModal>().future,
+        createModal: () {
+          attempts++;
+          return Completer<IReownAppKitModal>().future;
+        },
       );
       await expectLater(
         b.connect(),
@@ -90,6 +94,27 @@ void main() {
       );
       // A later attempt starts a fresh initialisation instead of waiting on the stuck one.
       await expectLater(b.connect(), throwsA(isA<StateError>()));
+      expect(attempts, 2);
+    });
+
+    test('a modal that finishes initialising after the timeout is disposed, not attached', () async {
+      final late = Completer<IReownAppKitModal>();
+      final b = WalletConnectBackend(
+        projectId: 'pid',
+        contextResolver: () => null,
+        initTimeout: const Duration(milliseconds: 50),
+        createModal: () => late.future,
+      );
+      await expectLater(b.connect(), throwsA(isA<StateError>()));
+
+      final straggler = _FakeModal();
+      late.complete(straggler);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(straggler.disposed, isTrue, reason: 'the abandoned attempt must release its relay connection');
+      expect(straggler.subscribed, isFalse, reason: 'listeners must not be attached to an abandoned modal');
+      // Nothing was attached, so a session-dependent call still reports "not connected".
+      await expectLater(b.personalSign(address: '0x1', message: 'm'), throwsA(isA<StateError>()));
     });
 
     test('knows the Sonic networks and rejects unknown chains', () {
@@ -98,4 +123,25 @@ void main() {
       expect(WalletConnectBackend.networkFor(999999), isNull);
     });
   });
+}
+
+/// Records the two calls a backend may make on a modal it decides not to keep.
+class _FakeModal implements IReownAppKitModal {
+  bool disposed = false;
+  bool subscribed = false;
+
+  @override
+  Future<void> dispose() async => disposed = true;
+
+  @override
+  Event<ModalDisconnect> get onModalDisconnect {
+    subscribed = true;
+    return Event<ModalDisconnect>();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    subscribed = true;
+    return super.noSuchMethod(invocation);
+  }
 }
