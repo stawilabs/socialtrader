@@ -31,6 +31,24 @@ void main() {
     expect(find.text('Feed'), findsNothing);
   });
 
+  testWidgets('shell_headerClearsTheSystemStatusBar', (tester) async {
+    final api = FakeApi();
+    final wallet = WalletService();
+    final state = AppState(api: api, wallet: wallet);
+    await state.bootstrap();
+
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    tester.view.padding = const FakeViewPadding(top: 144, bottom: 0, left: 0, right: 0);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(harness(state, wallet));
+    await tester.pump();
+
+    final title = tester.getTopLeft(find.text('SocialTrader'));
+    expect(title.dy, greaterThanOrEqualTo(48), reason: 'header must be pushed below a 48dp status bar');
+  });
+
   testWidgets('shell_showsErrorBannerWithRetry', (tester) async {
     final api = FakeApi()..failWith = Exception('rpc down');
     final wallet = WalletService();

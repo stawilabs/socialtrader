@@ -10,13 +10,24 @@ import 'package:socialtrader/core/wallet/wallet_backend.dart';
 /// lazily on the first [connect] from [contextResolver] (the app's navigator). Every JSON-RPC
 /// request is relayed to the paired wallet, which the modal foregrounds on mobile.
 class WalletConnectBackend implements WalletBackend {
-  WalletConnectBackend({required this.projectId, required this.contextResolver, this.appUrl = 'https://stawi.org'})
-    : assert(projectId.isNotEmpty, 'WalletConnectBackend needs a project id');
+  WalletConnectBackend({
+    required this.projectId,
+    required this.contextResolver,
+    this.appUrl = 'https://stawi.org',
+    this.initTimeout = const Duration(seconds: 20),
+    @visibleForTesting Future<ReownAppKitModal> Function()? createModal,
+  }) : assert(projectId.isNotEmpty, 'WalletConnectBackend needs a project id'),
+       _createModalOverride = createModal;
 
   /// Reown cloud project id (from `--dart-define=WALLETCONNECT_PROJECT_ID`).
   final String projectId;
   final BuildContext? Function() contextResolver;
   final String appUrl;
+
+  /// How long the first connect waits for AppKit to reach the Reown relay. With a wrong project id
+  /// or no network the SDK retries forever, so without this bound the UI spins indefinitely.
+  final Duration initTimeout;
+  final Future<ReownAppKitModal> Function()? _createModalOverride;
 
   /// Deep link wallets use to return to this app after signing. Registered in the Android
   /// manifest (and `CFBundleURLTypes` on iOS) as `org.stawi.socialtrader`.
@@ -65,7 +76,16 @@ class WalletConnectBackend implements WalletBackend {
   Future<ReownAppKitModal> _ensureModal() {
     final existing = _modal;
     if (existing != null) return Future.value(existing);
-    return _initializing ??= _createModal().whenComplete(() => _initializing = null);
+    final create = _createModalOverride ?? _createModal;
+    return _initializing ??= create()
+        .timeout(
+          initTimeout,
+          onTimeout: () => throw StateError(
+            'WalletConnect could not reach the Reown relay within ${initTimeout.inSeconds}s. '
+            'Check WALLETCONNECT_PROJECT_ID and the network connection.',
+          ),
+        )
+        .whenComplete(() => _initializing = null);
   }
 
   Future<ReownAppKitModal> _createModal() async {

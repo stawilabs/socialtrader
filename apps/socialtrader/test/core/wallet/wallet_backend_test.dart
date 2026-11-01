@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reown_appkit/reown_appkit.dart';
 import 'package:socialtrader/core/config.dart';
 import 'package:socialtrader/core/wallet/wallet_backend.dart';
 import 'package:socialtrader/core/wallet/wallet_backend_selector.dart';
@@ -73,6 +75,21 @@ void main() {
       );
       await expectLater(b.personalSign(address: '0x1', message: 'm'), throwsA(isA<StateError>()));
       await expectLater(b.switchChain(14601), throwsA(isA<StateError>()));
+    });
+
+    test('connect fails with a clear error when the relay never answers', () async {
+      final b = WalletConnectBackend(
+        projectId: 'pid',
+        contextResolver: () => null,
+        initTimeout: const Duration(milliseconds: 50),
+        createModal: () => Completer<ReownAppKitModal>().future,
+      );
+      await expectLater(
+        b.connect(),
+        throwsA(isA<StateError>().having((e) => e.message, 'message', contains('WALLETCONNECT_PROJECT_ID'))),
+      );
+      // A later attempt starts a fresh initialisation instead of waiting on the stuck one.
+      await expectLater(b.connect(), throwsA(isA<StateError>()));
     });
 
     test('knows the Sonic networks and rejects unknown chains', () {

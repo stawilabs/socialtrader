@@ -76,14 +76,14 @@ class _AppShellState extends State<AppShell> {
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: body),
+            Expanded(child: SafeArea(bottom: false, child: body)),
           ],
         ),
       );
     }
 
     return Scaffold(
-      body: body,
+      body: SafeArea(bottom: false, child: body),
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
         onDestinationSelected: (i) => setState(() => index = i),
@@ -127,22 +127,29 @@ class _TopBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Text(
-            'SocialTrader',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.3),
+          Flexible(
+            child: Text(
+              'SocialTrader',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.3),
+            ),
           ),
           const SizedBox(width: 8),
           _MarketPicker(wide: wide),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: STTheme.panelElevated,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: STTheme.border),
+          // The platform chip is informational; phones have no room for it next to the market picker.
+          if (wide) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: STTheme.panelElevated,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: STTheme.border),
+              ),
+              child: Text(WalletService.platformLabel(), style: const TextStyle(color: STTheme.muted, fontSize: 11)),
             ),
-            child: Text(WalletService.platformLabel(), style: const TextStyle(color: STTheme.muted, fontSize: 11)),
-          ),
+          ],
           const Spacer(),
           if (state.isLocalNetwork)
             const Padding(
@@ -157,7 +164,14 @@ class _TopBar extends StatelessWidget {
                 style: TextStyle(color: STTheme.green, fontSize: 11, fontWeight: FontWeight.w700),
               ),
             ),
-          Text('chain $chain', style: const TextStyle(color: STTheme.muted, fontSize: 12)),
+          Flexible(
+            child: Text(
+              'chain $chain',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: STTheme.muted, fontSize: 12),
+            ),
+          ),
           if (wide) ...[
             const SizedBox(width: 12),
             FilledButton.tonal(
