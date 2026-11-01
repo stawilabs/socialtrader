@@ -3,6 +3,7 @@
 # Frame service (setup + run) → Connect/JSON surface → pool created on chain is indexed →
 # member deposit shows as a membership.
 set -euo pipefail
+trap 'echo "FAIL: e2e assertion failed at line $LINENO" >&2' ERR
 export PATH="${HOME}/.foundry/bin:${PATH}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RPC="${RPC_URL:-http://127.0.0.1:8545}"
@@ -163,7 +164,12 @@ done
 echo "    healthz OK"
 
 echo "==> 5. API + agent surface"
-[[ "$(curl -s -o /dev/null -w '%{http_code}' "$API/readyz")" == "200" ]]
+# Readiness needs the database and a chain probe; give it up to 30s under load before asserting.
+for i in $(seq 1 60); do
+  [[ "$(curl -s -o /dev/null -w '%{http_code}' "$API/readyz")" == "200" ]] && break
+  sleep 0.5
+  if [[ $i -eq 60 ]]; then echo "FAIL: readyz never became 200"; curl -s "$API/readyz"; exit 1; fi
+done
 curl -sf "$API/openapi.yaml" | grep -q "socialtrader.v1.PoolService/ListPools"
 curl -sf "$API/v1/agent" | grep -q quickstart
 curl -sf "$API/v1/agent/tools" | grep -q prepare_limit_order
