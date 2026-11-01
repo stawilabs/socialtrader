@@ -895,12 +895,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/socialtrader.v1.PreparedTx'
+  /socialtrader.v1.PoolService/PreparePoolApproval:
+    post:
+      tags:
+        - socialtrader.v1.PoolService
+      summary: Prepare the approval a pool deposit needs
+      description: 'Calldata for quote.approve(pool, assets): the one transaction a member sends before a deposit without a permit.'
+      operationId: socialtrader.v1.PoolService.PreparePoolApproval
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          description: Define the version of the Connect protocol
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+          example: 1
+        - name: Connect-Timeout-Ms
+          in: header
+          description: Define the timeout, in ms
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+          example: 1000
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/socialtrader.v1.PreparePoolApprovalRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/socialtrader.v1.PreparedTx'
   /socialtrader.v1.PoolService/PreparePoolDeposit:
     post:
       tags:
         - socialtrader.v1.PoolService
       summary: Prepare a pool deposit
-      description: Calldata for StrategyPool.deposit, or depositWithPermit when a permit is supplied.
+      description: Calldata for StrategyPool.deposit, or depositWithPermit when a permit is supplied. With owner set and no permit, fails with FAILED_PRECONDITION until the owner's allowance to the pool covers assets.
       operationId: socialtrader.v1.PoolService.PreparePoolDeposit
       parameters:
         - name: Connect-Protocol-Version
@@ -1872,6 +1911,18 @@ components:
         - KIND_SETTLE_QUEUE
         - KIND_CANCEL_FOR_REDEEMS
         - KIND_CRYSTALLIZE_FEE
+    socialtrader.v1.PreparePoolApprovalRequest:
+      type: object
+      properties:
+        pool:
+          type: string
+          title: pool
+        assets:
+          type: string
+          title: assets
+          description: Amount of the quote asset (raw units) the pool may pull.
+      title: PreparePoolApprovalRequest
+      additionalProperties: false
     socialtrader.v1.PreparePoolDepositRequest:
       type: object
       properties:
@@ -1892,6 +1943,14 @@ components:
           type: string
           title: min_shares
           description: 'Slippage floor: the deposit reverts if it would mint fewer shares. Default "0".'
+        owner:
+          type: string
+          title: owner
+          description: |-
+            Wallet that will send the deposit. When set and no permit is given, the
+             service checks owner's allowance to the pool and answers
+             FAILED_PRECONDITION until it covers assets, so clients can send the
+             approval first and retry until it is mined.
       title: PreparePoolDepositRequest
       additionalProperties: false
     socialtrader.v1.PreparePoolRedeemRequest:

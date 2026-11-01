@@ -24,8 +24,10 @@ type fakeChain struct {
 	versions map[uint64]int // block -> header version; absent means 1
 	logs     []types.Log
 	pools    map[common.Address]*poolState
-	ranges   [][2]uint64
-	callErr  error
+	// allowances answers ERC20 allowance(owner, spender) per token address.
+	allowances map[common.Address]map[[2]common.Address]*big.Int
+	ranges     [][2]uint64
+	callErr    error
 	// afterFilter runs once after the next FilterLogs, to script a chain
 	// that moves while a scan is in progress.
 	afterFilter func()
@@ -163,6 +165,9 @@ func (f *fakeChain) CallContract(_ context.Context, call ethereum.CallMsg, block
 	if f.callErr != nil {
 		return nil, f.callErr
 	}
+	if table, isToken := f.allowances[*call.To]; isToken {
+		return answerAllowance(table, call.Data)
+	}
 	st, ok := f.pools[*call.To]
 	if !ok {
 		return nil, fmt.Errorf("fake chain: no pool at %s", call.To.Hex())
@@ -299,4 +304,44 @@ func (f *fakeChain) replaceFrom(from, newHead uint64) {
 			f.logs[i].BlockHash = f.hash(f.logs[i].BlockNumber)
 		}
 	}
+}
+
+// addToken makes token an ERC20 that answers allowance (0 until setAllowance).
+func (f *fakeChain) addToken(token common.Address) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.allowances == nil {
+		f.allowances = map[common.Address]map[[2]common.Address]*big.Int{}
+	}
+	if f.allowances[token] == nil {
+		f.allowances[token] = map[[2]common.Address]*big.Int{}
+	}
+}
+
+// setAllowance makes token answer allowance(owner, spender) with amount.
+func (f *fakeChain) setAllowance(token, owner, spender common.Address, amount *big.Int) {
+	f.addToken(token)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.allowances[token][[2]common.Address{owner, spender}] = amount
+}
+
+func answerAllowance(table map[[2]common.Address]*big.Int, data []byte) ([]byte, error) {
+	erc := chain.ERC20ABI()
+	method, err := erc.MethodById(data[:4])
+	if err != nil {
+		return nil, err
+	}
+	if method.Name != "allowance" {
+		return nil, fmt.Errorf("fake chain: token only answers allowance, got %s", method.Name)
+	}
+	args, err := method.Inputs.Unpack(data[4:])
+	if err != nil {
+		return nil, err
+	}
+	v := table[[2]common.Address{args[0].(common.Address), args[1].(common.Address)}]
+	if v == nil {
+		v = big.NewInt(0)
+	}
+	return method.Outputs.Pack(v)
 }

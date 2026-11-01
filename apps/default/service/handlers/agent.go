@@ -28,6 +28,7 @@ const (
 	procedureGetPortfolio = "/socialtrader.v1.TradingService/GetPortfolio"
 	procedureListPools    = "/socialtrader.v1.PoolService/ListPools"
 	procedurePoolDeposit  = "/socialtrader.v1.PoolService/PreparePoolDeposit"
+	procedurePoolApproval = "/socialtrader.v1.PoolService/PreparePoolApproval"
 	procedureLeaderOrder  = "/socialtrader.v1.PoolService/PrepareLeaderOrder"
 )
 
@@ -63,13 +64,14 @@ func RegisterAgentRoutes(mux *http.ServeMux, deps AgentDeps) {
 			"markets":      markets,
 			"market_ids":   ids,
 			"procedures": map[string]string{
-				"list_markets":         procedureListMarkets,
-				"get_book":             procedureGetBook,
-				"prepare_tx":           procedurePrepareTx,
-				"get_portfolio":        procedureGetPortfolio,
-				"list_pools":           procedureListPools,
-				"prepare_pool_deposit": procedurePoolDeposit,
-				"prepare_leader_order": procedureLeaderOrder,
+				"list_markets":          procedureListMarkets,
+				"get_book":              procedureGetBook,
+				"prepare_tx":            procedurePrepareTx,
+				"get_portfolio":         procedureGetPortfolio,
+				"list_pools":            procedureListPools,
+				"prepare_pool_approval": procedurePoolApproval,
+				"prepare_pool_deposit":  procedurePoolDeposit,
+				"prepare_leader_order":  procedureLeaderOrder,
 			},
 			"quickstart": []string{
 				"1. GET /v1/agent to discover markets and procedures",
@@ -78,6 +80,8 @@ func RegisterAgentRoutes(mux *http.ServeMux, deps AgentDeps) {
 				"4. POST " + procedurePrepareTx + " {\"intent\":\"place_limit\",\"params\":{...}} to prepare an order",
 				"5. eth_sendTransaction with the returned to/data/chain_id from the user wallet",
 				"6. POST " + procedureGetPortfolio + " to verify balances",
+				"Joining a group: POST " + procedurePoolApproval + " {\"pool\",\"assets\"} and send it, then POST " +
+					procedurePoolDeposit + " {\"pool\",\"assets\",\"receiver\",\"owner\"} (FAILED_PRECONDITION until the approval is mined) and send that",
 			},
 			"generated_at": time.Now().UTC().Format(time.RFC3339),
 		})
@@ -166,8 +170,10 @@ func agentTools() []map[string]any {
 		tool("get_portfolio", "Vault balances free/reserved/claimable for a wallet", procedureGetPortfolio,
 			map[string]any{"wallet": str}, "wallet"),
 		tool("list_pools", "Strategy pools with NAV and verification tier", procedureListPools, map[string]any{}),
-		tool("prepare_pool_deposit", "Prepare an unsigned pool deposit", procedurePoolDeposit,
-			map[string]any{"pool": str, "assets": str, "receiver": str}, "pool", "assets", "receiver"),
+		tool("prepare_pool_approval", "Prepare the quote-token approval a pool deposit needs (send before the first deposit)",
+			procedurePoolApproval, map[string]any{"pool": str, "assets": str}, "pool", "assets"),
+		tool("prepare_pool_deposit", "Prepare an unsigned pool deposit; with owner set it fails until the owner's allowance covers assets",
+			procedurePoolDeposit, map[string]any{"pool": str, "assets": str, "receiver": str, "owner": str}, "pool", "assets", "receiver"),
 	}
 }
 

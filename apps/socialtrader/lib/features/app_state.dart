@@ -221,17 +221,50 @@ class AppState extends ChangeNotifier {
     return hash;
   }
 
+  /// How often the deposit is re-prepared while the approval is pending, and for how long.
+  Duration allowancePoll = const Duration(seconds: 2);
+  Duration allowanceTimeout = const Duration(minutes: 2);
+
+  /// Joining is two signatures: approve the pool to pull the quote asset, then deposit. The service
+  /// refuses to prepare the deposit until the approval is mined, so the deposit can never revert on
+  /// allowance; this waits for that moment instead of asking the user to come back.
   Future<String> joinPool(String assets) async {
     final pool = selectedPool;
     final me = wallet.address;
     if (pool == null || me == null) throw StateError('Connect a wallet and open a group first');
     log('JOIN ${pool.label} with $assets…');
-    final hash = await _send(await api.preparePoolDeposit(pool: pool.address, assets: assets, receiver: me));
+    final approval = await _send(await api.preparePoolApproval(pool: pool.address, assets: assets));
+    final deposit = await _awaitAllowance(
+      () => api.preparePoolDeposit(pool: pool.address, assets: assets, receiver: me, owner: me),
+      approval,
+    );
+    final hash = await _send(deposit);
     await _afterTx(() async {
       await refreshSelectedPool();
       await refreshPortfolio();
     });
     return hash;
+  }
+
+  Future<PreparedTx> _awaitAllowance(Future<PreparedTx> Function() prepare, String approvalHash) async {
+    final started = DateTime.now();
+    var waited = false;
+    while (true) {
+      try {
+        return await prepare();
+      } on ApiException catch (e) {
+        if (e.code != 'failed_precondition') rethrow;
+        if (DateTime.now().difference(started) >= allowanceTimeout) {
+          throw StateError(
+            'The approval ($approvalHash) has not been confirmed yet. Commit again once it is mined; '
+            'nothing was deposited.',
+          );
+        }
+        if (!waited) log('waiting for the approval to be mined…');
+        waited = true;
+        await Future<void>.delayed(allowancePoll);
+      }
+    }
   }
 
   Future<String> redeemPool(String shares) async {

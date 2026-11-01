@@ -79,10 +79,14 @@ type PoolService struct {
 	creator    chain.PoolCreator
 	chat       chat.Poster
 	reader     *chain.PoolReader
+	erc20      *chain.ERC20Reader
 }
 
 // SetPoolReader enables live previewRedeem figures in Membership.
 func (s *PoolService) SetPoolReader(r *chain.PoolReader) { s.reader = r }
+
+// SetERC20Reader enables the allowance gate in PrepareDeposit.
+func (s *PoolService) SetERC20Reader(r *chain.ERC20Reader) { s.erc20 = r }
 
 // NewPoolService creates the pool service. head may be nil (everything is
 // then indexed, never finalized).
@@ -227,16 +231,71 @@ func ComputePerformance(series []*models.NavSnapshot) (returnBps, maxDrawdownBps
 // PrepareDeposit prepares a deposit into a known pool; minShares is the
 // slippage floor (empty = 0).
 func (s *PoolService) PrepareDeposit(
-	ctx context.Context, ref, assets, receiver, minShares string, permit *chain.Permit,
+	ctx context.Context, ref, assets, receiver, minShares string, permit *chain.Permit, owner string,
 ) (chain.PreparedTx, error) {
 	pool, err := s.lookup(ctx, ref)
 	if err != nil {
 		return chain.PreparedTx{}, err
 	}
+	if owner != "" && !common.IsHexAddress(owner) {
+		return chain.PreparedTx{}, fmt.Errorf("%w: owner must be a 0x-prefixed 20-byte hex address", ErrValidation)
+	}
 	tx, err := s.preparer.PoolDeposit(pool.Address, assets, receiver, minShares, permit)
 	if err != nil {
 		return chain.PreparedTx{}, fmt.Errorf("%w: %w", ErrValidation, err)
 	}
+	if owner != "" && permit == nil {
+		if err := s.checkAllowance(ctx, pool, owner, assets); err != nil {
+			return chain.PreparedTx{}, err
+		}
+	}
+	return tx, nil
+}
+
+// checkAllowance refuses to prepare a deposit the pool could not pull: the
+// owner's allowance to the pool on the quote token must cover assets. The
+// caller sends the approval first (PrepareDepositApproval) and retries once
+// it is mined.
+func (s *PoolService) checkAllowance(ctx context.Context, pool *models.Pool, owner, assets string) error {
+	if s.erc20 == nil {
+		return fmt.Errorf("%w: allowance reader not configured", ErrChainUnavailable)
+	}
+	m, err := s.market(ctx, pool)
+	if err != nil {
+		return err
+	}
+	need, ok := new(big.Int).SetString(assets, 10)
+	if !ok {
+		return fmt.Errorf("%w: assets must be a decimal integer", ErrValidation)
+	}
+	have, err := s.erc20.Allowance(ctx, m.Quote, owner, pool.Address)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrChainUnavailable, err)
+	}
+	if have.Cmp(need) < 0 {
+		return fmt.Errorf("%w: allowance %s %s is below the %s committed; approve the pool first and retry once that transaction is mined",
+			ErrFailedPrecondition, have, m.QuoteSymbol, need)
+	}
+	return nil
+}
+
+// PrepareDepositApproval prepares quote.approve(pool, assets): the one
+// transaction a member sends before their first deposit (or any deposit
+// larger than what they approved before).
+func (s *PoolService) PrepareDepositApproval(ctx context.Context, ref, assets string) (chain.PreparedTx, error) {
+	pool, err := s.lookup(ctx, ref)
+	if err != nil {
+		return chain.PreparedTx{}, err
+	}
+	m, err := s.market(ctx, pool)
+	if err != nil {
+		return chain.PreparedTx{}, err
+	}
+	tx, err := s.preparer.ERC20Approve(m.Quote, pool.Address, assets)
+	if err != nil {
+		return chain.PreparedTx{}, fmt.Errorf("%w: %w", ErrValidation, err)
+	}
+	tx.Description = fmt.Sprintf("Approve pool %s to pull %s %s", pool.RoomRef, assets, m.QuoteSymbol)
 	return tx, nil
 }
 
@@ -286,16 +345,25 @@ func (s *PoolService) PrepareLeaderOrder(
 
 // quoteToken resolves the pool market's quote token for claim defaults.
 func (s *PoolService) quoteToken(ctx context.Context, pool *models.Pool) string {
-	list, err := s.markets.List(ctx)
+	m, err := s.market(ctx, pool)
 	if err != nil {
 		return ""
 	}
+	return m.Quote
+}
+
+// market resolves the catalog market a pool trades.
+func (s *PoolService) market(ctx context.Context, pool *models.Pool) (*models.Market, error) {
+	list, err := s.markets.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrChainUnavailable, err)
+	}
 	for _, m := range list {
 		if strings.EqualFold(m.MarketID, pool.MarketID) {
-			return m.Quote
+			return m, nil
 		}
 	}
-	return ""
+	return nil, fmt.Errorf("%w: market for pool %s", ErrNotFound, pool.Address)
 }
 
 // lookup finds a pool by address or room reference.

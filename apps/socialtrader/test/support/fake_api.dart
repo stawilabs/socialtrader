@@ -32,6 +32,10 @@ class FakeApi implements SocialTraderApi {
   final List<String> calls = [];
   final List<LeaderOrderRequest> leaderOrders = [];
   final List<Map<String, String>> deposits = [];
+  final List<Map<String, String>> approvals = [];
+
+  /// How many preparePoolDeposit calls answer FAILED_PRECONDITION (allowance not mined yet) before succeeding.
+  int depositGateRefusals = 0;
   PreparedTx prepared = PreparedTx(to: '0xto', data: '0x', value: '0', chainId: 14601, description: 'test tx');
 
   T _ok<T>(String name, T v) {
@@ -79,10 +83,29 @@ class FakeApi implements SocialTraderApi {
     required String pool,
     required String assets,
     required String receiver,
+    String owner = '',
   }) async {
-    deposits.add({'pool': pool, 'assets': assets, 'receiver': receiver});
-    return _ok('preparePoolDeposit', prepared);
+    deposits.add({'pool': pool, 'assets': assets, 'receiver': receiver, 'owner': owner});
+    calls.add('preparePoolDeposit');
+    if (failWith != null) throw failWith!;
+    if (failOn.contains('preparePoolDeposit')) throw Exception('preparePoolDeposit failed');
+    if (depositGateRefusals > 0) {
+      depositGateRefusals--;
+      throw ApiException(
+        'allowance 0 USDC is below the 100 committed; approve the pool first and retry once that transaction is mined',
+        code: 'failed_precondition',
+      );
+    }
+    return prepared;
   }
+
+  @override
+  Future<PreparedTx> preparePoolApproval({required String pool, required String assets}) async {
+    approvals.add({'pool': pool, 'assets': assets});
+    return _ok('preparePoolApproval', approval);
+  }
+
+  PreparedTx approval = PreparedTx(to: '0xusdc', data: '0xapprove', value: '0', chainId: 14601, description: 'approve');
 
   @override
   Future<PreparedTx> preparePoolRedeem({

@@ -65,6 +65,20 @@ adb install -r build/app/outputs/flutter-apk/app-debug.apk
 to compileSdk 36 and drops ProGuard files that pub packages reference but do not ship; without that
 the `coinbase_wallet_sdk` module pulled in by `reown_appkit` fails the build under AGP 9.
 
+## Joining a group (how the apps commit funds)
+
+A member's deposit pulls the quote asset with `transferFrom`, so it needs an allowance. Both apps
+make this two wallet prompts with no extra step for the person:
+
+1. `PoolService/PreparePoolApproval {pool, assets}` returns `quote.approve(pool, assets)`; the wallet sends it.
+2. `PoolService/PreparePoolDeposit {pool, assets, receiver, owner}` is retried every two seconds. With
+   `owner` set and no permit the service reads the owner's allowance on chain and answers
+   `failed_precondition` until it covers `assets`, so a deposit that would revert is never prepared.
+   Once it is prepared, the wallet sends it and the membership appears when the indexer sees the event.
+
+`scripts/e2e-revenue.sh` exercises exactly this path through the API (the refusal before the approval
+is asserted). Clients that hold an EIP-2612 permit can skip step 1 by passing `permit` instead.
+
 ## Sonic testnet (chain id 14601)
 
 ```bash

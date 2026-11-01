@@ -3,6 +3,7 @@ package business_test
 import (
 	"context"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,7 @@ type poolFixture struct {
 	repos business.PoolRepos
 	head  *fakeBook
 	svc   *business.PoolService
+	chain *fakeChain
 }
 
 func (s *PoolServiceTestSuite) fixture(t *testing.T, dep *definition.DependencyOption, head uint64) *poolFixture {
@@ -104,7 +106,9 @@ func newPoolFixture(
 	catalog := &fakeCatalog{markets: map[string]*models.Market{"S_USDC": market}}
 	svc := business.NewPoolService(repos, catalog, preparer, hs, 10)
 	svc.SetPoolReader(chain.NewPoolReader(fc))
-	return &poolFixture{ctx: ctx, repos: repos, head: hs, svc: svc}
+	fc.addToken(common.HexToAddress(usdcAddr))
+	svc.SetERC20Reader(chain.NewERC20Reader(fc))
+	return &poolFixture{ctx: ctx, repos: repos, head: hs, svc: svc, chain: fc}
 }
 
 func (f *poolFixture) seedPool(t *testing.T, navBlocks ...uint64) *models.Pool {
@@ -213,17 +217,17 @@ func (s *PoolServiceTestSuite) TestPools_PrepareDepositBuildsCalldata() {
 		f := s.fixture(t, dep, 20)
 		f.seedPool(t, 5)
 
-		tx, err := f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1000000", memberAddr.Hex(), "999000", nil)
+		tx, err := f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1000000", memberAddr.Hex(), "999000", nil, "")
 		require.NoError(t, err)
 		want, err := chain.StrategyPoolABI().Pack("deposit", big.NewInt(1000000), memberAddr, big.NewInt(999000))
 		require.NoError(t, err)
 		require.Equal(t, poolAddr.Hex(), tx.To)
 		require.Equal(t, "0x"+common.Bytes2Hex(want), tx.Data)
 
-		_, err = f.svc.PrepareDeposit(f.ctx, "0x0000000000000000000000000000000000000001", "1", memberAddr.Hex(), "0", nil)
+		_, err = f.svc.PrepareDeposit(f.ctx, "0x0000000000000000000000000000000000000001", "1", memberAddr.Hex(), "0", nil, "")
 		require.ErrorIs(t, err, business.ErrNotFound, "deposits are prepared only for known pools")
 
-		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "x", memberAddr.Hex(), "0", nil)
+		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "x", memberAddr.Hex(), "0", nil, "")
 		require.ErrorIs(t, err, business.ErrValidation)
 
 		redeem, err := f.svc.PrepareRedeem(f.ctx, poolAddr.Hex(), "5", memberAddr.Hex(), "4")
@@ -286,4 +290,54 @@ func authCtx(ctx context.Context, profileID string) context.Context {
 	claims := &security.AuthenticationClaims{}
 	claims.Subject = profileID
 	return claims.ClaimsToContext(ctx)
+}
+
+func (s *PoolServiceTestSuite) TestPools_PrepareDepositApprovalTargetsTheQuoteToken() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedPool(t, 5)
+
+		tx, err := f.svc.PrepareDepositApproval(f.ctx, "room-1", "1000000")
+		require.NoError(t, err)
+		want, err := chain.ERC20ABI().Pack("approve", poolAddr, big.NewInt(1000000))
+		require.NoError(t, err)
+		require.Equal(t, usdcAddr, tx.To, "the approval is sent to the market's quote token")
+		require.Equal(t, "0x"+common.Bytes2Hex(want), tx.Data, "and lets the pool pull exactly the committed amount")
+		require.Contains(t, tx.Description, "room-1")
+
+		_, err = f.svc.PrepareDepositApproval(f.ctx, "0x0000000000000000000000000000000000000001", "1")
+		require.ErrorIs(t, err, business.ErrNotFound)
+		_, err = f.svc.PrepareDepositApproval(f.ctx, "room-1", "ten")
+		require.ErrorIs(t, err, business.ErrValidation)
+	})
+}
+
+func (s *PoolServiceTestSuite) TestPools_PrepareDepositWithOwnerWaitsForTheAllowance() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedPool(t, 5)
+
+		_, err := f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1000000", memberAddr.Hex(), "0", nil, memberAddr.Hex())
+		require.ErrorIs(t, err, business.ErrFailedPrecondition, "no allowance yet: the deposit would revert")
+		require.ErrorContains(t, err, "allowance")
+
+		f.chain.setAllowance(common.HexToAddress(usdcAddr), memberAddr, poolAddr, big.NewInt(999999))
+		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1000000", memberAddr.Hex(), "0", nil, memberAddr.Hex())
+		require.ErrorIs(t, err, business.ErrFailedPrecondition, "an allowance below the amount is not enough")
+
+		f.chain.setAllowance(common.HexToAddress(usdcAddr), memberAddr, poolAddr, big.NewInt(1000000))
+		tx, err := f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1000000", memberAddr.Hex(), "0", nil, memberAddr.Hex())
+		require.NoError(t, err, "the approval is mined: the deposit is prepared")
+		require.Equal(t, poolAddr.Hex(), tx.To)
+
+		// A permit carries its own approval, and callers that name no owner keep today's behaviour.
+		permit := &chain.Permit{Deadline: "1", V: 27, R: "0x" + strings.Repeat("11", 32), S: "0x" + strings.Repeat("22", 32)}
+		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "5000000", leaderAddr.Hex(), "0", permit, leaderAddr.Hex())
+		require.NoError(t, err)
+		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "5000000", leaderAddr.Hex(), "0", nil, "")
+		require.NoError(t, err)
+
+		_, err = f.svc.PrepareDeposit(f.ctx, poolAddr.Hex(), "1", memberAddr.Hex(), "0", nil, "someone")
+		require.ErrorIs(t, err, business.ErrValidation, "owner must be an address")
+	})
 }

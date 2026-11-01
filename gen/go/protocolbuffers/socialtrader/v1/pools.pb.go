@@ -106,7 +106,7 @@ func (x PrepareLeaderOrderRequest_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PrepareLeaderOrderRequest_Kind.Descriptor instead.
 func (PrepareLeaderOrderRequest_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{14, 0}
+	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{15, 0}
 }
 
 type Pool struct {
@@ -920,7 +920,12 @@ type PreparePoolDepositRequest struct {
 	Receiver string                 `protobuf:"bytes,3,opt,name=receiver,proto3" json:"receiver,omitempty"`
 	Permit   *Permit                `protobuf:"bytes,4,opt,name=permit,proto3" json:"permit,omitempty"`
 	// Slippage floor: the deposit reverts if it would mint fewer shares. Default "0".
-	MinShares     string `protobuf:"bytes,5,opt,name=min_shares,json=minShares,proto3" json:"min_shares,omitempty"`
+	MinShares string `protobuf:"bytes,5,opt,name=min_shares,json=minShares,proto3" json:"min_shares,omitempty"`
+	// Wallet that will send the deposit. When set and no permit is given, the
+	// service checks owner's allowance to the pool and answers
+	// FAILED_PRECONDITION until it covers assets, so clients can send the
+	// approval first and retry until it is mined.
+	Owner         string `protobuf:"bytes,6,opt,name=owner,proto3" json:"owner,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -990,6 +995,66 @@ func (x *PreparePoolDepositRequest) GetMinShares() string {
 	return ""
 }
 
+func (x *PreparePoolDepositRequest) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+type PreparePoolApprovalRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Pool  string                 `protobuf:"bytes,1,opt,name=pool,proto3" json:"pool,omitempty"`
+	// Amount of the quote asset (raw units) the pool may pull.
+	Assets        string `protobuf:"bytes,2,opt,name=assets,proto3" json:"assets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreparePoolApprovalRequest) Reset() {
+	*x = PreparePoolApprovalRequest{}
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreparePoolApprovalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreparePoolApprovalRequest) ProtoMessage() {}
+
+func (x *PreparePoolApprovalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreparePoolApprovalRequest.ProtoReflect.Descriptor instead.
+func (*PreparePoolApprovalRequest) Descriptor() ([]byte, []int) {
+	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *PreparePoolApprovalRequest) GetPool() string {
+	if x != nil {
+		return x.Pool
+	}
+	return ""
+}
+
+func (x *PreparePoolApprovalRequest) GetAssets() string {
+	if x != nil {
+		return x.Assets
+	}
+	return ""
+}
+
 type PreparePoolRedeemRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Pool     string                 `protobuf:"bytes,1,opt,name=pool,proto3" json:"pool,omitempty"`
@@ -1003,7 +1068,7 @@ type PreparePoolRedeemRequest struct {
 
 func (x *PreparePoolRedeemRequest) Reset() {
 	*x = PreparePoolRedeemRequest{}
-	mi := &file_socialtrader_v1_pools_proto_msgTypes[13]
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1015,7 +1080,7 @@ func (x *PreparePoolRedeemRequest) String() string {
 func (*PreparePoolRedeemRequest) ProtoMessage() {}
 
 func (x *PreparePoolRedeemRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_socialtrader_v1_pools_proto_msgTypes[13]
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1028,7 +1093,7 @@ func (x *PreparePoolRedeemRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreparePoolRedeemRequest.ProtoReflect.Descriptor instead.
 func (*PreparePoolRedeemRequest) Descriptor() ([]byte, []int) {
-	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{13}
+	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *PreparePoolRedeemRequest) GetPool() string {
@@ -1075,7 +1140,7 @@ type PrepareLeaderOrderRequest struct {
 
 func (x *PrepareLeaderOrderRequest) Reset() {
 	*x = PrepareLeaderOrderRequest{}
-	mi := &file_socialtrader_v1_pools_proto_msgTypes[14]
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1087,7 +1152,7 @@ func (x *PrepareLeaderOrderRequest) String() string {
 func (*PrepareLeaderOrderRequest) ProtoMessage() {}
 
 func (x *PrepareLeaderOrderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_socialtrader_v1_pools_proto_msgTypes[14]
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1100,7 +1165,7 @@ func (x *PrepareLeaderOrderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareLeaderOrderRequest.ProtoReflect.Descriptor instead.
 func (*PrepareLeaderOrderRequest) Descriptor() ([]byte, []int) {
-	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{14}
+	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PrepareLeaderOrderRequest) GetPool() string {
@@ -1172,7 +1237,7 @@ type CreatePoolRequest struct {
 
 func (x *CreatePoolRequest) Reset() {
 	*x = CreatePoolRequest{}
-	mi := &file_socialtrader_v1_pools_proto_msgTypes[15]
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1184,7 +1249,7 @@ func (x *CreatePoolRequest) String() string {
 func (*CreatePoolRequest) ProtoMessage() {}
 
 func (x *CreatePoolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_socialtrader_v1_pools_proto_msgTypes[15]
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1197,7 +1262,7 @@ func (x *CreatePoolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePoolRequest.ProtoReflect.Descriptor instead.
 func (*CreatePoolRequest) Descriptor() ([]byte, []int) {
-	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{15}
+	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CreatePoolRequest) GetRoomRef() string {
@@ -1245,7 +1310,7 @@ type CreatePoolResponse struct {
 
 func (x *CreatePoolResponse) Reset() {
 	*x = CreatePoolResponse{}
-	mi := &file_socialtrader_v1_pools_proto_msgTypes[16]
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1257,7 +1322,7 @@ func (x *CreatePoolResponse) String() string {
 func (*CreatePoolResponse) ProtoMessage() {}
 
 func (x *CreatePoolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_socialtrader_v1_pools_proto_msgTypes[16]
+	mi := &file_socialtrader_v1_pools_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1270,7 +1335,7 @@ func (x *CreatePoolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePoolResponse.ProtoReflect.Descriptor instead.
 func (*CreatePoolResponse) Descriptor() ([]byte, []int) {
-	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{16}
+	return file_socialtrader_v1_pools_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CreatePoolResponse) GetPool() string {
@@ -1357,14 +1422,18 @@ const file_socialtrader_v1_pools_proto_rawDesc = "" +
 	"\bdeadline\x18\x01 \x01(\tR\bdeadline\x12\f\n" +
 	"\x01v\x18\x02 \x01(\rR\x01v\x12\f\n" +
 	"\x01r\x18\x03 \x01(\tR\x01r\x12\f\n" +
-	"\x01s\x18\x04 \x01(\tR\x01s\"\xb3\x01\n" +
+	"\x01s\x18\x04 \x01(\tR\x01s\"\xc9\x01\n" +
 	"\x19PreparePoolDepositRequest\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x16\n" +
 	"\x06assets\x18\x02 \x01(\tR\x06assets\x12\x1a\n" +
 	"\breceiver\x18\x03 \x01(\tR\breceiver\x12/\n" +
 	"\x06permit\x18\x04 \x01(\v2\x17.socialtrader.v1.PermitR\x06permit\x12\x1d\n" +
 	"\n" +
-	"min_shares\x18\x05 \x01(\tR\tminShares\"\x81\x01\n" +
+	"min_shares\x18\x05 \x01(\tR\tminShares\x12\x14\n" +
+	"\x05owner\x18\x06 \x01(\tR\x05owner\"H\n" +
+	"\x1aPreparePoolApprovalRequest\x12\x12\n" +
+	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x16\n" +
+	"\x06assets\x18\x02 \x01(\tR\x06assets\"\x81\x01\n" +
 	"\x18PreparePoolRedeemRequest\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x16\n" +
 	"\x06shares\x18\x02 \x01(\tR\x06shares\x12\x1a\n" +
@@ -1403,7 +1472,7 @@ const file_socialtrader_v1_pools_proto_rawDesc = "" +
 	"\rmax_tvl_quote\x18\x05 \x01(\tR\vmaxTvlQuote\"A\n" +
 	"\x12CreatePoolResponse\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x17\n" +
-	"\atx_hash\x18\x02 \x01(\tR\x06txHash2\xc0\x0e\n" +
+	"\atx_hash\x18\x02 \x01(\tR\x06txHash2\xcf\x11\n" +
 	"\vPoolService\x12\xa9\x01\n" +
 	"\tListPools\x12!.socialtrader.v1.ListPoolsRequest\x1a\".socialtrader.v1.ListPoolsResponse\"U\xbaG>\x12\n" +
 	"List pools\x1a0Every indexed pool with its latest NAV snapshot.\x82\xb5\x18\r\n" +
@@ -1413,8 +1482,10 @@ const file_socialtrader_v1_pools_proto_rawDesc = "" +
 	"\rGetMembership\x12%.socialtrader.v1.GetMembershipRequest\x1a&.socialtrader.v1.GetMembershipResponse\"a\xbaGJ\x12\x0eGet membership\x1a8A wallet's shares, share of the pool and queued redeems.\x82\xb5\x18\r\n" +
 	"\tpool_view\x10\x01\x90\x02\x01\x12\xf3\x01\n" +
 	"\x12GetPoolPerformance\x12*.socialtrader.v1.GetPoolPerformanceRequest\x1a+.socialtrader.v1.GetPoolPerformanceResponse\"\x83\x01\xbaGl\x12\x10Pool performance\x1aXNAV per share series derived only from indexed chain events, with its verification tier.\x82\xb5\x18\r\n" +
-	"\tpool_view\x10\x01\x90\x02\x01\x12\xe3\x01\n" +
-	"\x12PreparePoolDeposit\x12*.socialtrader.v1.PreparePoolDepositRequest\x1a\x1b.socialtrader.v1.PreparedTx\"\x83\x01\xbaGl\x12\x16Prepare a pool deposit\x1aRCalldata for StrategyPool.deposit, or depositWithPermit when a permit is supplied.\x82\xb5\x18\x10\n" +
+	"\tpool_view\x10\x01\x90\x02\x01\x12\xd9\x02\n" +
+	"\x12PreparePoolDeposit\x12*.socialtrader.v1.PreparePoolDepositRequest\x1a\x1b.socialtrader.v1.PreparedTx\"\xf9\x01\xbaG\xe1\x01\x12\x16Prepare a pool deposit\x1a\xc6\x01Calldata for StrategyPool.deposit, or depositWithPermit when a permit is supplied. With owner set and no permit, fails with FAILED_PRECONDITION until the owner's allowance to the pool covers assets.\x82\xb5\x18\x10\n" +
+	"\fpool_prepare\x10\x01\x12\x96\x02\n" +
+	"\x13PreparePoolApproval\x12+.socialtrader.v1.PreparePoolApprovalRequest\x1a\x1b.socialtrader.v1.PreparedTx\"\xb4\x01\xbaG\x9c\x01\x12)Prepare the approval a pool deposit needs\x1aoCalldata for quote.approve(pool, assets): the one transaction a member sends before a deposit without a permit.\x82\xb5\x18\x10\n" +
 	"\fpool_prepare\x10\x01\x12\xae\x01\n" +
 	"\x11PreparePoolRedeem\x12).socialtrader.v1.PreparePoolRedeemRequest\x1a\x1b.socialtrader.v1.PreparedTx\"Q\xbaG:\x12\x15Prepare a pool redeem\x1a!Calldata for StrategyPool.redeem.\x82\xb5\x18\x10\n" +
 	"\fpool_prepare\x10\x01\x12\xe9\x01\n" +
@@ -1440,7 +1511,7 @@ func file_socialtrader_v1_pools_proto_rawDescGZIP() []byte {
 }
 
 var file_socialtrader_v1_pools_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_socialtrader_v1_pools_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_socialtrader_v1_pools_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_socialtrader_v1_pools_proto_goTypes = []any{
 	(PrepareLeaderOrderRequest_Kind)(0), // 0: socialtrader.v1.PrepareLeaderOrderRequest.Kind
 	(*Pool)(nil),                        // 1: socialtrader.v1.Pool
@@ -1456,18 +1527,19 @@ var file_socialtrader_v1_pools_proto_goTypes = []any{
 	(*GetPoolPerformanceResponse)(nil),  // 11: socialtrader.v1.GetPoolPerformanceResponse
 	(*Permit)(nil),                      // 12: socialtrader.v1.Permit
 	(*PreparePoolDepositRequest)(nil),   // 13: socialtrader.v1.PreparePoolDepositRequest
-	(*PreparePoolRedeemRequest)(nil),    // 14: socialtrader.v1.PreparePoolRedeemRequest
-	(*PrepareLeaderOrderRequest)(nil),   // 15: socialtrader.v1.PrepareLeaderOrderRequest
-	(*CreatePoolRequest)(nil),           // 16: socialtrader.v1.CreatePoolRequest
-	(*CreatePoolResponse)(nil),          // 17: socialtrader.v1.CreatePoolResponse
-	(*timestamppb.Timestamp)(nil),       // 18: google.protobuf.Timestamp
-	(*PreparedTx)(nil),                  // 19: socialtrader.v1.PreparedTx
+	(*PreparePoolApprovalRequest)(nil),  // 14: socialtrader.v1.PreparePoolApprovalRequest
+	(*PreparePoolRedeemRequest)(nil),    // 15: socialtrader.v1.PreparePoolRedeemRequest
+	(*PrepareLeaderOrderRequest)(nil),   // 16: socialtrader.v1.PrepareLeaderOrderRequest
+	(*CreatePoolRequest)(nil),           // 17: socialtrader.v1.CreatePoolRequest
+	(*CreatePoolResponse)(nil),          // 18: socialtrader.v1.CreatePoolResponse
+	(*timestamppb.Timestamp)(nil),       // 19: google.protobuf.Timestamp
+	(*PreparedTx)(nil),                  // 20: socialtrader.v1.PreparedTx
 }
 var file_socialtrader_v1_pools_proto_depIdxs = []int32{
 	1,  // 0: socialtrader.v1.ListPoolsResponse.pools:type_name -> socialtrader.v1.Pool
 	1,  // 1: socialtrader.v1.GetPoolResponse.pool:type_name -> socialtrader.v1.Pool
 	6,  // 2: socialtrader.v1.GetMembershipResponse.membership:type_name -> socialtrader.v1.Membership
-	18, // 3: socialtrader.v1.NavPoint.at:type_name -> google.protobuf.Timestamp
+	19, // 3: socialtrader.v1.NavPoint.at:type_name -> google.protobuf.Timestamp
 	9,  // 4: socialtrader.v1.GetPoolPerformanceResponse.series:type_name -> socialtrader.v1.NavPoint
 	12, // 5: socialtrader.v1.PreparePoolDepositRequest.permit:type_name -> socialtrader.v1.Permit
 	0,  // 6: socialtrader.v1.PrepareLeaderOrderRequest.kind:type_name -> socialtrader.v1.PrepareLeaderOrderRequest.Kind
@@ -1476,19 +1548,21 @@ var file_socialtrader_v1_pools_proto_depIdxs = []int32{
 	7,  // 9: socialtrader.v1.PoolService.GetMembership:input_type -> socialtrader.v1.GetMembershipRequest
 	10, // 10: socialtrader.v1.PoolService.GetPoolPerformance:input_type -> socialtrader.v1.GetPoolPerformanceRequest
 	13, // 11: socialtrader.v1.PoolService.PreparePoolDeposit:input_type -> socialtrader.v1.PreparePoolDepositRequest
-	14, // 12: socialtrader.v1.PoolService.PreparePoolRedeem:input_type -> socialtrader.v1.PreparePoolRedeemRequest
-	15, // 13: socialtrader.v1.PoolService.PrepareLeaderOrder:input_type -> socialtrader.v1.PrepareLeaderOrderRequest
-	16, // 14: socialtrader.v1.PoolService.CreatePool:input_type -> socialtrader.v1.CreatePoolRequest
-	3,  // 15: socialtrader.v1.PoolService.ListPools:output_type -> socialtrader.v1.ListPoolsResponse
-	5,  // 16: socialtrader.v1.PoolService.GetPool:output_type -> socialtrader.v1.GetPoolResponse
-	8,  // 17: socialtrader.v1.PoolService.GetMembership:output_type -> socialtrader.v1.GetMembershipResponse
-	11, // 18: socialtrader.v1.PoolService.GetPoolPerformance:output_type -> socialtrader.v1.GetPoolPerformanceResponse
-	19, // 19: socialtrader.v1.PoolService.PreparePoolDeposit:output_type -> socialtrader.v1.PreparedTx
-	19, // 20: socialtrader.v1.PoolService.PreparePoolRedeem:output_type -> socialtrader.v1.PreparedTx
-	19, // 21: socialtrader.v1.PoolService.PrepareLeaderOrder:output_type -> socialtrader.v1.PreparedTx
-	17, // 22: socialtrader.v1.PoolService.CreatePool:output_type -> socialtrader.v1.CreatePoolResponse
-	15, // [15:23] is the sub-list for method output_type
-	7,  // [7:15] is the sub-list for method input_type
+	14, // 12: socialtrader.v1.PoolService.PreparePoolApproval:input_type -> socialtrader.v1.PreparePoolApprovalRequest
+	15, // 13: socialtrader.v1.PoolService.PreparePoolRedeem:input_type -> socialtrader.v1.PreparePoolRedeemRequest
+	16, // 14: socialtrader.v1.PoolService.PrepareLeaderOrder:input_type -> socialtrader.v1.PrepareLeaderOrderRequest
+	17, // 15: socialtrader.v1.PoolService.CreatePool:input_type -> socialtrader.v1.CreatePoolRequest
+	3,  // 16: socialtrader.v1.PoolService.ListPools:output_type -> socialtrader.v1.ListPoolsResponse
+	5,  // 17: socialtrader.v1.PoolService.GetPool:output_type -> socialtrader.v1.GetPoolResponse
+	8,  // 18: socialtrader.v1.PoolService.GetMembership:output_type -> socialtrader.v1.GetMembershipResponse
+	11, // 19: socialtrader.v1.PoolService.GetPoolPerformance:output_type -> socialtrader.v1.GetPoolPerformanceResponse
+	20, // 20: socialtrader.v1.PoolService.PreparePoolDeposit:output_type -> socialtrader.v1.PreparedTx
+	20, // 21: socialtrader.v1.PoolService.PreparePoolApproval:output_type -> socialtrader.v1.PreparedTx
+	20, // 22: socialtrader.v1.PoolService.PreparePoolRedeem:output_type -> socialtrader.v1.PreparedTx
+	20, // 23: socialtrader.v1.PoolService.PrepareLeaderOrder:output_type -> socialtrader.v1.PreparedTx
+	18, // 24: socialtrader.v1.PoolService.CreatePool:output_type -> socialtrader.v1.CreatePoolResponse
+	16, // [16:25] is the sub-list for method output_type
+	7,  // [7:16] is the sub-list for method input_type
 	7,  // [7:7] is the sub-list for extension type_name
 	7,  // [7:7] is the sub-list for extension extendee
 	0,  // [0:7] is the sub-list for field type_name
@@ -1506,7 +1580,7 @@ func file_socialtrader_v1_pools_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_socialtrader_v1_pools_proto_rawDesc), len(file_socialtrader_v1_pools_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   17,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

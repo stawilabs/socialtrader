@@ -124,7 +124,18 @@ service PoolService {
     };
     option (gnostic.openapi.v3.operation) = {
       summary: "Prepare a pool deposit"
-      description: "Calldata for StrategyPool.deposit, or depositWithPermit when a permit is supplied."
+      description: "Calldata for StrategyPool.deposit, or depositWithPermit when a permit is supplied. With owner set and no permit, fails with FAILED_PRECONDITION until the owner's allowance to the pool covers assets."
+    };
+  }
+
+  rpc PreparePoolApproval(PreparePoolApprovalRequest) returns (PreparedTx) {
+    option (common.v1.method_permissions) = {
+      permissions: ["pool_prepare"]
+      allow_unauthenticated: true
+    };
+    option (gnostic.openapi.v3.operation) = {
+      summary: "Prepare the approval a pool deposit needs"
+      description: "Calldata for quote.approve(pool, assets): the one transaction a member sends before a deposit without a permit."
     };
   }
 
@@ -255,6 +266,17 @@ message PreparePoolDepositRequest {
   Permit permit = 4;
   // Slippage floor: the deposit reverts if it would mint fewer shares. Default "0".
   string min_shares = 5;
+  // Wallet that will send the deposit. When set and no permit is given, the
+  // service checks owner's allowance to the pool and answers
+  // FAILED_PRECONDITION until it covers assets, so clients can send the
+  // approval first and retry until it is mined.
+  string owner = 6;
+}
+
+message PreparePoolApprovalRequest {
+  string pool = 1;
+  // Amount of the quote asset (raw units) the pool may pull.
+  string assets = 2;
 }
 
 message PreparePoolRedeemRequest {

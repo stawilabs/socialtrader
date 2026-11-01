@@ -99,7 +99,18 @@ func (s *PoolsServer) PreparePoolDeposit(
 		}
 		permit = &chain.Permit{Deadline: p.GetDeadline(), V: uint8(p.GetV()), R: p.GetR(), S: p.GetS()}
 	}
-	tx, err := s.pools.PrepareDeposit(ctx, req.GetPool(), req.GetAssets(), req.GetReceiver(), req.GetMinShares(), permit)
+	tx, err := s.pools.PrepareDeposit(ctx, req.GetPool(), req.GetAssets(), req.GetReceiver(), req.GetMinShares(), permit, req.GetOwner())
+	if err != nil {
+		return nil, toConnectError(ctx, err)
+	}
+	return preparedToAPI(tx), nil
+}
+
+// PreparePoolApproval prepares the quote-token approval a deposit needs.
+func (s *PoolsServer) PreparePoolApproval(
+	ctx context.Context, req *socialtraderv1.PreparePoolApprovalRequest,
+) (*socialtraderv1.PreparedTx, error) {
+	tx, err := s.pools.PrepareDepositApproval(ctx, req.GetPool(), req.GetAssets())
 	if err != nil {
 		return nil, toConnectError(ctx, err)
 	}

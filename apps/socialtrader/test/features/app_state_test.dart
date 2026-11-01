@@ -4,6 +4,7 @@ import 'package:socialtrader/core/wallet/wallet_service.dart';
 import 'package:socialtrader/features/app_state.dart';
 
 import '../support/fake_api.dart';
+import '../support/fake_wallet_backend.dart';
 
 void main() {
   test('appState_bootstrapLoadsAgentMarketsPools', () async {
@@ -112,5 +113,69 @@ void main() {
 
     await expectLater(state.joinPool('100'), throwsA(isA<StateError>()), reason: 'read-only wallet cannot sign');
     // still, the number of refresh rounds is observable via a fake wallet below
+  });
+
+  test('appState_joinPoolApprovesThenDepositsOnceTheAllowanceIsMined', () async {
+    final api = FakeApi()
+      ..pools = [fakePool()]
+      ..depositGateRefusals = 2;
+    final backend = FakeWalletBackend();
+    final wallet = WalletService(backend: backend);
+    await wallet.connect();
+    final state = AppState(api: api, wallet: wallet)
+      ..settleDelay = Duration.zero
+      ..confirmDelay = Duration.zero
+      ..allowancePoll = Duration.zero;
+    await state.bootstrap();
+    await state.selectPool('0xPool1');
+    api.calls.clear();
+
+    final hash = await state.joinPool('100');
+
+    expect(hash, '0xhash');
+    expect(api.approvals, [
+      {'pool': '0xPool1', 'assets': '100'},
+    ]);
+    expect(api.deposits, hasLength(3), reason: 'two refusals while the approval was pending, then prepared');
+    expect(api.deposits.last['owner'], backend.account.address, reason: 'the service gates on the sender');
+    expect(api.deposits.last['receiver'], backend.account.address);
+    expect(backend.sent.map((t) => t['to']), ['0xusdc', '0xto'], reason: 'approval first, deposit second');
+    expect(api.calls.where((c) => c == 'preparePoolApproval').length, 1);
+  });
+
+  test('appState_joinPoolGivesUpWhenTheApprovalNeverLands', () async {
+    final api = FakeApi()
+      ..pools = [fakePool()]
+      ..depositGateRefusals = 1000;
+    final backend = FakeWalletBackend();
+    final wallet = WalletService(backend: backend);
+    await wallet.connect();
+    final state = AppState(api: api, wallet: wallet)
+      ..settleDelay = Duration.zero
+      ..confirmDelay = Duration.zero
+      ..allowancePoll = Duration.zero
+      ..allowanceTimeout = Duration.zero;
+    await state.bootstrap();
+    await state.selectPool('0xPool1');
+
+    await expectLater(state.joinPool('100'), throwsA(predicate<Object>((e) => e.toString().contains('approval'))));
+    expect(backend.sent.map((t) => t['to']), ['0xusdc'], reason: 'the approval was sent, the deposit never was');
+  });
+
+  test('appState_joinPoolWithAnErrorOtherThanTheGateStopsAtOnce', () async {
+    final api = FakeApi()..pools = [fakePool()];
+    final backend = FakeWalletBackend();
+    final wallet = WalletService(backend: backend);
+    await wallet.connect();
+    final state = AppState(api: api, wallet: wallet)
+      ..settleDelay = Duration.zero
+      ..confirmDelay = Duration.zero
+      ..allowancePoll = Duration.zero;
+    await state.bootstrap();
+    await state.selectPool('0xPool1');
+    api.failOn.add('preparePoolDeposit');
+
+    await expectLater(state.joinPool('100'), throwsA(isA<Exception>()));
+    expect(api.deposits, hasLength(1), reason: 'a validation error is not retried');
   });
 }

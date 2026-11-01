@@ -118,6 +118,7 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 		Reservations: repository.NewRoomReservationRepository(ctx, dbPool, workMan),
 	}, markets, preparer, deps.Backend, cfg.IndexerReorgDepth)
 	pools.SetPoolReader(chain.NewPoolReader(deps.Backend))
+	pools.SetERC20Reader(chain.NewERC20Reader(deps.Backend))
 	pools.SetChat(deps.Chat)
 	if deps.Creator != nil {
 		pools.SetCreator(deps.Creator)

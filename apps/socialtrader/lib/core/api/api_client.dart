@@ -88,9 +88,19 @@ class ApiClient implements SocialTraderApi {
     required String pool,
     required String assets,
     required String receiver,
+    String owner = '',
   }) async => PreparedTx.fromJson(
-    await _call('PoolService', 'PreparePoolDeposit', {'pool': pool, 'assets': assets, 'receiver': receiver}),
+    await _call('PoolService', 'PreparePoolDeposit', {
+      'pool': pool,
+      'assets': assets,
+      'receiver': receiver,
+      if (owner.isNotEmpty) 'owner': owner,
+    }),
   );
+
+  @override
+  Future<PreparedTx> preparePoolApproval({required String pool, required String assets}) async =>
+      PreparedTx.fromJson(await _call('PoolService', 'PreparePoolApproval', {'pool': pool, 'assets': assets}));
 
   @override
   Future<PreparedTx> preparePoolRedeem({

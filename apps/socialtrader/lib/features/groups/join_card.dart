@@ -60,6 +60,7 @@ class _JoinCardState extends State<JoinCard> {
             const SizedBox(height: 6),
             const Text(
               'Commit funds once; the leader trades the shared pool and you hold a proportional share. '
+              'Your wallet asks twice: first to let the pool pull the amount, then to deposit it. '
               'You can redeem at any time; redeems queue when the pool is in inventory.',
               style: TextStyle(color: STTheme.muted, fontSize: 12, height: 1.35),
             ),

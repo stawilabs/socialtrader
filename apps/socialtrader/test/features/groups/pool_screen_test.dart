@@ -157,20 +157,22 @@ void main() {
     await tester.tap(find.text('Commit'));
     await tester.pumpAndSettle();
 
-    expect(api.deposits.single, {'pool': '0xPool1', 'assets': '250000000', 'receiver': kMember});
-    // read-only wallet cannot sign: the error is shown and the amount is kept
+    // Joining starts with the approval; a read-only wallet cannot sign it, so no deposit is prepared.
+    expect(api.approvals.single, {'pool': '0xPool1', 'assets': '250000000'});
+    expect(api.deposits, isEmpty);
+    // the error is shown and the amount is kept
     expect(find.textContaining('read-only'), findsOneWidget);
     expect(find.text('250000000'), findsOneWidget);
   });
 
   testWidgets('joinCard_showsApiError', (tester) async {
     final (state, wallet, api) = await boot(wallet: kMember);
-    api.failOn.add('preparePoolDeposit');
+    api.failOn.add('preparePoolApproval');
     await pumpTall(tester, wrap(state, wallet, const PoolScreen(address: '0xPool1')));
     await tester.enterText(find.byKey(const Key('join-amount')), '5');
     await tester.tap(find.text('Commit'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('preparePoolDeposit failed'), findsOneWidget);
+    expect(find.textContaining('preparePoolApproval failed'), findsOneWidget);
   });
 
   testWidgets('poolScreen_redeemDialogCancelAndConfirm', (tester) async {

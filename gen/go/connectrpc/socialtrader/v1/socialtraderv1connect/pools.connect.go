@@ -51,6 +51,9 @@ const (
 	// PoolServicePreparePoolDepositProcedure is the procedure name of the PoolService's
 	// PreparePoolDeposit RPC.
 	PoolServicePreparePoolDepositProcedure = "/socialtrader.v1.PoolService/PreparePoolDeposit"
+	// PoolServicePreparePoolApprovalProcedure is the procedure name of the PoolService's
+	// PreparePoolApproval RPC.
+	PoolServicePreparePoolApprovalProcedure = "/socialtrader.v1.PoolService/PreparePoolApproval"
 	// PoolServicePreparePoolRedeemProcedure is the procedure name of the PoolService's
 	// PreparePoolRedeem RPC.
 	PoolServicePreparePoolRedeemProcedure = "/socialtrader.v1.PoolService/PreparePoolRedeem"
@@ -101,6 +104,13 @@ var (
 			Procedure:  PoolServicePreparePoolDepositProcedure,
 		}
 	})
+	poolServicePreparePoolApprovalSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_socialtrader_v1_pools_proto.Services().ByName("PoolService").Methods().ByName("PreparePoolApproval"),
+			Procedure:  PoolServicePreparePoolApprovalProcedure,
+		}
+	})
 	poolServicePreparePoolRedeemSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -131,6 +141,7 @@ type PoolServiceClient interface {
 	GetMembership(context.Context, *v1.GetMembershipRequest) (*v1.GetMembershipResponse, error)
 	GetPoolPerformance(context.Context, *v1.GetPoolPerformanceRequest) (*v1.GetPoolPerformanceResponse, error)
 	PreparePoolDeposit(context.Context, *v1.PreparePoolDepositRequest) (*v1.PreparedTx, error)
+	PreparePoolApproval(context.Context, *v1.PreparePoolApprovalRequest) (*v1.PreparedTx, error)
 	PreparePoolRedeem(context.Context, *v1.PreparePoolRedeemRequest) (*v1.PreparedTx, error)
 	PrepareLeaderOrder(context.Context, *v1.PrepareLeaderOrderRequest) (*v1.PreparedTx, error)
 	// Creates a pool for the caller's room with the service's pool-creator key.
@@ -151,6 +162,7 @@ type PoolServiceHandler interface {
 	GetMembership(context.Context, *v1.GetMembershipRequest) (*v1.GetMembershipResponse, error)
 	GetPoolPerformance(context.Context, *v1.GetPoolPerformanceRequest) (*v1.GetPoolPerformanceResponse, error)
 	PreparePoolDeposit(context.Context, *v1.PreparePoolDepositRequest) (*v1.PreparedTx, error)
+	PreparePoolApproval(context.Context, *v1.PreparePoolApprovalRequest) (*v1.PreparedTx, error)
 	PreparePoolRedeem(context.Context, *v1.PreparePoolRedeemRequest) (*v1.PreparedTx, error)
 	PrepareLeaderOrder(context.Context, *v1.PrepareLeaderOrderRequest) (*v1.PreparedTx, error)
 	// Creates a pool for the caller's room with the service's pool-creator key.
@@ -168,6 +180,7 @@ func RegisterPoolServiceHandler(server *connect.Server, svc PoolServiceHandler) 
 		connect.Method{Spec: poolServiceGetMembershipSpec(), Handler: adapter.getMembership},
 		connect.Method{Spec: poolServiceGetPoolPerformanceSpec(), Handler: adapter.getPoolPerformance},
 		connect.Method{Spec: poolServicePreparePoolDepositSpec(), Handler: adapter.preparePoolDeposit},
+		connect.Method{Spec: poolServicePreparePoolApprovalSpec(), Handler: adapter.preparePoolApproval},
 		connect.Method{Spec: poolServicePreparePoolRedeemSpec(), Handler: adapter.preparePoolRedeem},
 		connect.Method{Spec: poolServicePrepareLeaderOrderSpec(), Handler: adapter.prepareLeaderOrder},
 		connect.Method{Spec: poolServiceCreatePoolSpec(), Handler: adapter.createPool},
@@ -195,6 +208,10 @@ func (UnimplementedPoolServiceHandler) GetPoolPerformance(context.Context, *v1.G
 
 func (UnimplementedPoolServiceHandler) PreparePoolDeposit(context.Context, *v1.PreparePoolDepositRequest) (*v1.PreparedTx, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "socialtrader.v1.PoolService.PreparePoolDeposit is not implemented")
+}
+
+func (UnimplementedPoolServiceHandler) PreparePoolApproval(context.Context, *v1.PreparePoolApprovalRequest) (*v1.PreparedTx, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "socialtrader.v1.PoolService.PreparePoolApproval is not implemented")
 }
 
 func (UnimplementedPoolServiceHandler) PreparePoolRedeem(context.Context, *v1.PreparePoolRedeemRequest) (*v1.PreparedTx, error) {
@@ -248,6 +265,14 @@ func (c *poolServiceClient) GetPoolPerformance(ctx context.Context, req *v1.GetP
 func (c *poolServiceClient) PreparePoolDeposit(ctx context.Context, req *v1.PreparePoolDepositRequest) (*v1.PreparedTx, error) {
 	var res v1.PreparedTx
 	if err := c.client.CallUnary(ctx, poolServicePreparePoolDepositSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *poolServiceClient) PreparePoolApproval(ctx context.Context, req *v1.PreparePoolApprovalRequest) (*v1.PreparedTx, error) {
+	var res v1.PreparedTx
+	if err := c.client.CallUnary(ctx, poolServicePreparePoolApprovalSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -333,6 +358,18 @@ func (h poolServiceHandler) preparePoolDeposit(ctx context.Context, _ connect.Sp
 		return err
 	}
 	res, err := h.svc.PreparePoolDeposit(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h poolServiceHandler) preparePoolApproval(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PreparePoolApprovalRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PreparePoolApproval(ctx, &req)
 	if err != nil {
 		return err
 	}

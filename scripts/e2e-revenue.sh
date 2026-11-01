@@ -214,9 +214,22 @@ GOT=$(wait_rpc /socialtrader.v1.PoolService/GetPool "{\"pool\":\"$POOL\"}" "$ROO
 grep -qi "\"leader\":\"$A0\"" <<<"$GOT"
 echo "    GetPool shows the pool with its room ref and leader"
 
-# Member A1 commits 1 USDC: approve the pool, deposit, membership appears.
-cast send "$USDC" "approve(address,uint256)" "$POOL" 1000000 --private-key "$PK1" --rpc-url "$RPC" >/dev/null
-cast send "$POOL" "deposit(uint256,address,uint256)" 1000000 "$A1" 0 --private-key "$PK1" --rpc-url "$RPC" >/dev/null
+# Member A1 commits 1 USDC the way the apps do: the service prepares every
+# transaction and the wallet only signs. Before the approval is mined the
+# deposit cannot be prepared (FAILED_PRECONDITION), so a client can never send
+# a deposit that would revert on allowance.
+GATED=$(curl -s -X POST "$API/socialtrader.v1.PoolService/PreparePoolDeposit" -H 'content-type: application/json' \
+  --data "{\"pool\":\"$POOL\",\"assets\":\"1000000\",\"receiver\":\"$A1\",\"owner\":\"$A1\"}")
+grep -q '"code":"failed_precondition"' <<<"$GATED" || { echo "FAIL: deposit prepared without an allowance: $GATED"; exit 1; }
+grep -q 'allowance' <<<"$GATED"
+echo "    PreparePoolDeposit refuses until the member has approved the pool"
+APPROVAL=$(rpc /socialtrader.v1.PoolService/PreparePoolApproval "{\"pool\":\"$POOL\",\"assets\":\"1000000\"}")
+grep -qi "\"to\":\"$USDC\"" <<<"$APPROVAL"
+cast send "$(jq -r .to <<<"$APPROVAL")" "$(jq -r .data <<<"$APPROVAL")" --private-key "$PK1" --rpc-url "$RPC" >/dev/null
+DEPOSIT=$(rpc /socialtrader.v1.PoolService/PreparePoolDeposit "{\"pool\":\"$POOL\",\"assets\":\"1000000\",\"receiver\":\"$A1\",\"owner\":\"$A1\"}")
+grep -qi "\"to\":\"$POOL\"" <<<"$DEPOSIT"
+cast send "$(jq -r .to <<<"$DEPOSIT")" "$(jq -r .data <<<"$DEPOSIT")" --private-key "$PK1" --rpc-url "$RPC" >/dev/null
+echo "    approval and deposit prepared by the service, signed by the member"
 MEM=$(wait_rpc /socialtrader.v1.PoolService/GetMembership "{\"pool\":\"$POOL\",\"wallet\":\"$A1\"}" '"shares":"1000000"')
 grep -q '"previewAssets"' <<<"$MEM"
 echo "    GetMembership shows 1000000 shares for the member after the deposit"

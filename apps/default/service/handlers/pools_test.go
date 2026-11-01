@@ -106,6 +106,21 @@ func (s *PoolsHandlerTestSuite) TestPoolsHandler_GetMembership() {
 		wantFloored, err := chain.StrategyPoolABI().Pack("deposit", big.NewInt(100), common.HexToAddress(memberAddr), big.NewInt(95))
 		require.NoError(t, err)
 		require.Equal(t, "0x"+common.Bytes2Hex(wantFloored), floored.GetData())
+		approval, err := cli.PreparePoolApproval(ctx, &socialtraderv1.PreparePoolApprovalRequest{Pool: poolAddr, Assets: "100"})
+		require.NoError(t, err)
+		require.Equal(t, usdcAddr, approval.GetTo(), "the approval goes to the quote token")
+		wantApprove, err := chain.ERC20ABI().Pack("approve", common.HexToAddress(poolAddr), big.NewInt(100))
+		require.NoError(t, err)
+		require.Equal(t, "0x"+common.Bytes2Hex(wantApprove), approval.GetData())
+		require.Equal(t, "Approve pool room-1 to pull 100 USDC", approval.GetDescription())
+		_, err = cli.PreparePoolApproval(ctx, &socialtraderv1.PreparePoolApprovalRequest{Pool: poolAddr, Assets: "lots"})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+		_, err = cli.PreparePoolDeposit(ctx, &socialtraderv1.PreparePoolDepositRequest{Pool: poolAddr,
+			Assets: "100", Receiver: memberAddr, Owner: "someone"})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "owner must be an address")
+		_, err = cli.PreparePoolDeposit(ctx, &socialtraderv1.PreparePoolDepositRequest{Pool: poolAddr,
+			Assets: "100", Receiver: memberAddr, Owner: memberAddr})
+		require.Equal(t, connect.CodeUnavailable, connect.CodeOf(err), "the gate needs a chain; none is wired in this test")
 		redeemed, err := cli.PreparePoolRedeem(ctx, &socialtraderv1.PreparePoolRedeemRequest{Pool: poolAddr,
 			Shares: "10", Receiver: memberAddr, MinAssets: "9"})
 		require.NoError(t, err)
