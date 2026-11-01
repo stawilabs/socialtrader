@@ -216,4 +216,46 @@ contract StrategyPoolRedeemTest is PoolFixture {
         vm.expectRevert(StrategyPool.NothingQueued.selector);
         pool.sellInventoryForRedeems(900e18, P2, 5);
     }
+
+    // ------------------------------------------------------------------
+    // Skin floor cannot be evaded through the redeem queue
+    // ------------------------------------------------------------------
+
+    /// @dev Leader alone queues a redeem, members then join, queue settles: the floor must still hold.
+    function test_skin_queuedLeaderRedeemCountsAgainstFloor() public {
+        _deposit(leader, 1_000e6);
+        _leaderBuys(450e18, P2); // free quote too low to pay a 900e6 redeem
+        vm.prank(leader);
+        assertEq(pool.redeem(900e6, leader), 0, "queued");
+
+        // Deposits must be measured against the leader's shares net of what is queued (100e6 of shares):
+        // 100e6 is 10% of at most 1_000e6 effective total shares, so alice may mint up to 900e6 shares.
+        // NAV sits below the deposited quote (taker fee, mark haircut), so derive the quote boundary from it.
+        uint256 okQuote = pool.nav() * 900e6 / pool.totalShares();
+        vm.startPrank(alice);
+        vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
+        pool.deposit(okQuote + 1e6, alice);
+        pool.deposit(okQuote, alice);
+        vm.stopPrank();
+        assertLe(pool.shares(alice), 900e6);
+
+        _leaderSells(450e18, P2);
+        pool.settleQueue(10);
+        assertGe(pool.shares(leader) * 10_000, uint256(1000) * pool.totalShares(), "floor holds after settlement");
+    }
+
+    function test_skin_leaderCannotQueueBelowFloorWhileMembersPresent() public {
+        _deposit(leader, 1_000e6);
+        _deposit(alice, 1_000e6);
+        _leaderBuys(900e18, P2);
+        // After burning L the leader must hold >= 10% of (1_000e6 + remaining): remaining >= 111.2e6,
+        // so the leader may queue up to 888e6 and no more.
+        vm.startPrank(leader);
+        vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
+        pool.redeem(889e6, leader);
+        assertEq(pool.redeem(888e6, leader), 0);
+        vm.expectRevert(StrategyPool.LeaderSkinTooLow.selector);
+        pool.redeem(1e6, leader); // already-queued shares count as gone
+        vm.stopPrank();
+    }
 }

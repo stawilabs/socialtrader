@@ -11,9 +11,7 @@ Future<void> showConnectSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     backgroundColor: STTheme.panel,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-    ),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
     builder: (_) => const _ConnectSheet(),
   );
 }
@@ -40,12 +38,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     final state = context.watch<AppState>();
 
     return Padding(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 16,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 24,
-      ),
+      padding: EdgeInsets.only(left: 20, right: 20, top: 16, bottom: MediaQuery.viewInsetsOf(context).bottom + 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -54,17 +47,11 @@ class _ConnectSheetState extends State<_ConnectSheet> {
             child: Container(
               width: 40,
               height: 4,
-              decoration: BoxDecoration(
-                color: STTheme.border,
-                borderRadius: BorderRadius.circular(4),
-              ),
+              decoration: BoxDecoration(color: STTheme.border, borderRadius: BorderRadius.circular(4)),
             ),
           ),
           const SizedBox(height: 16),
-          Text(
-            'Connect',
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-          ),
+          Text('Connect', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           Text(
             kIsWeb
@@ -83,17 +70,11 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                         await state.refreshPortfolio();
                         if (context.mounted) Navigator.pop(context);
                       } else if (wallet.lastError != null && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(wallet.lastError!)),
-                        );
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(wallet.lastError!)));
                       }
                     },
               icon: wallet.connecting
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.account_balance_wallet),
               label: Text(wallet.connecting ? 'Connecting…' : 'Connect browser wallet'),
             ),

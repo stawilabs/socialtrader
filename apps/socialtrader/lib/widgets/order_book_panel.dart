@@ -4,9 +4,10 @@ import 'package:socialtrader/core/theme.dart';
 import 'package:socialtrader/widgets/section_header.dart';
 
 class OrderBookPanel extends StatelessWidget {
-  const OrderBookPanel({super.key, required this.book, required this.onRefresh});
+  const OrderBookPanel({super.key, required this.book, required this.onRefresh, this.marketLabel = ''});
 
   final BookSnapshot? book;
+  final String marketLabel;
   final Future<void> Function() onRefresh;
 
   @override
@@ -20,7 +21,7 @@ class OrderBookPanel extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Expanded(child: SectionHeader(title: 'Order book · S/USDC')),
+                Expanded(child: SectionHeader(title: 'Order book · $marketLabel')),
                 IconButton(
                   onPressed: () => onRefresh(),
                   icon: const Icon(Icons.refresh, size: 18, color: STTheme.muted),
@@ -52,7 +53,10 @@ class OrderBookPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(title, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
+        Text(
+          title,
+          style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700),
+        ),
         const SizedBox(height: 6),
         if (rows.isEmpty)
           const Text('empty', style: TextStyle(color: STTheme.muted, fontSize: 12))
@@ -63,9 +67,15 @@ class OrderBookPanel extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(l.price, style: TextStyle(color: color, fontFamily: 'monospace', fontSize: 12)),
+                    child: Text(
+                      l.price,
+                      style: TextStyle(color: color, fontFamily: 'monospace', fontSize: 12),
+                    ),
                   ),
-                  Text(l.size, style: const TextStyle(color: STTheme.muted, fontFamily: 'monospace', fontSize: 11)),
+                  Text(
+                    l.size,
+                    style: const TextStyle(color: STTheme.muted, fontFamily: 'monospace', fontSize: 11),
+                  ),
                 ],
               ),
             ),

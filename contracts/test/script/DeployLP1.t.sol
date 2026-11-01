@@ -9,29 +9,28 @@ import {FeeRouter} from "../../src/fees/FeeRouter.sol";
 import {MarketRegistry} from "../../src/clob/MarketRegistry.sol";
 import {MarketFactory} from "../../src/clob/MarketFactory.sol";
 import {FeatureGate} from "../../src/upgrade/FeatureGate.sol";
+import {PoolFactory} from "../../src/pool/PoolFactory.sol";
+import {MockERC20} from "../../src/mocks/MockERC20.sol";
 
 /// @notice The production deploy must leave the hot deployer key without any power over funds.
 contract DeployLP1Test is Test {
     address internal deployer = DEFAULT_SENDER;
     address internal pauser = makeAddr("pauser");
     address internal treasury = makeAddr("treasury");
+    address internal poolCreator = makeAddr("poolCreator");
+
+    function _params(bool useTimelock) internal view returns (DeployLP1.Params memory p) {
+        p.admin = deployer;
+        p.treasury = treasury;
+        p.pauser = pauser;
+        p.deployMocks = true;
+        p.useTimelock = useTimelock;
+        p.minDelay = 86400;
+    }
 
     function _deploy(bool useTimelock) internal returns (DeployLP1 s) {
         s = new DeployLP1();
-        s.runWith(
-            DeployLP1.Params({
-                admin: deployer,
-                treasury: treasury,
-                pauser: pauser,
-                deployMocks: true,
-                useTimelock: useTimelock,
-                minDelay: 86400,
-                usdcToken: address(0),
-                wsToken: address(0),
-                tvlCapUsdc: 0,
-                tvlCapWs: 0
-            })
-        );
+        s.runWith(_params(useTimelock));
     }
 
     function test_timelock_deployerHoldsNoRolesAnywhere() public {
@@ -89,5 +88,64 @@ contract DeployLP1Test is Test {
         assertFalse(
             s.vault().hasRole(s.vault().OPERATOR_ADMIN_ROLE(), deployer), "even locally the key never binds operators"
         );
+    }
+
+    // ------------------------------------------------------------------
+    // PoolFactory (Task 8)
+    // ------------------------------------------------------------------
+
+    function test_timelock_poolFactoryGovernedByTimelock() public {
+        DeployLP1 s = _deploy(true);
+        PoolFactory pf = s.poolFactory();
+        address tl = s.governance();
+        assertTrue(address(pf) != address(0), "factory deployed");
+        assertTrue(pf.hasRole(pf.DEFAULT_ADMIN_ROLE(), tl));
+        assertFalse(pf.hasRole(pf.DEFAULT_ADMIN_ROLE(), deployer));
+        assertFalse(pf.hasRole(pf.POOL_CREATOR_ROLE(), deployer));
+        assertEq(pf.poolAdmin(), tl, "pools are administered by governance, never the deployer");
+        assertEq(address(pf.registry()), address(s.registry()));
+        assertEq(address(pf.vault()), address(s.vault()));
+    }
+
+    function test_poolCreatorFromParams() public {
+        DeployLP1 s = new DeployLP1();
+        DeployLP1.Params memory p = _params(true);
+        p.poolCreator = poolCreator;
+        s.runWith(p);
+        PoolFactory pf = s.poolFactory();
+        assertTrue(pf.hasRole(pf.POOL_CREATOR_ROLE(), poolCreator), "service principal may create pools");
+        assertFalse(pf.hasRole(pf.DEFAULT_ADMIN_ROLE(), poolCreator), "but cannot administer the factory");
+        assertFalse(pf.hasRole(pf.POOL_CREATOR_ROLE(), deployer));
+    }
+
+    function test_poolCreatorUnsetGrantsNobody() public {
+        DeployLP1 s = _deploy(false);
+        PoolFactory pf = s.poolFactory();
+        assertFalse(pf.hasRole(pf.POOL_CREATOR_ROLE(), deployer));
+        assertFalse(pf.hasRole(pf.POOL_CREATOR_ROLE(), address(0)));
+    }
+
+    function test_strategyPoolFeatureOffInProduction() public {
+        MockERC20 usdc = new MockERC20("USD Coin", "USDC", 6);
+        MockERC20 wS = new MockERC20("Wrapped S", "wS", 18);
+        DeployLP1 s = new DeployLP1();
+        DeployLP1.Params memory p = _params(true);
+        p.deployMocks = false;
+        p.usdcToken = address(usdc);
+        p.wsToken = address(wS);
+        p.tvlCapUsdc = 100_000e6;
+        p.tvlCapWs = 50_000e18;
+        s.runWith(p);
+        FeatureGate gate = s.gate();
+        assertTrue(gate.enabled(gate.FEATURE_MATCHING()));
+        assertFalse(gate.enabled(gate.FEATURE_STRATEGY_POOL()), "pools stay dark until governance flips the flag");
+        assertTrue(address(s.poolFactory()) != address(0), "factory is deployed so the flag is the only gate");
+    }
+
+    function test_local_strategyPoolFeatureOn() public {
+        DeployLP1 s = _deploy(false);
+        FeatureGate gate = s.gate();
+        assertTrue(gate.enabled(gate.FEATURE_STRATEGY_POOL()));
+        assertEq(s.poolFactory().poolAdmin(), deployer);
     }
 }

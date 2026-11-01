@@ -35,12 +35,7 @@ class STTheme {
         foregroundColor: text,
         elevation: 0,
         centerTitle: false,
-        titleTextStyle: TextStyle(
-          color: text,
-          fontSize: 18,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.2,
-        ),
+        titleTextStyle: TextStyle(color: text, fontSize: 18, fontWeight: FontWeight.w600, letterSpacing: 0.2),
       ),
       cardTheme: CardThemeData(
         color: panel,
@@ -54,9 +49,7 @@ class STTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: panel,
         indicatorColor: accent.withValues(alpha: 0.18),
-        labelTextStyle: WidgetStatePropertyAll(
-          const TextStyle(fontSize: 11, color: muted),
-        ),
+        labelTextStyle: WidgetStatePropertyAll(const TextStyle(fontSize: 11, color: muted)),
       ),
       navigationRailTheme: const NavigationRailThemeData(
         backgroundColor: panel,

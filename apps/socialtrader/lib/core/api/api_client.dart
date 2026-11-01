@@ -1,189 +1,119 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:socialtrader/core/api/models.dart';
+import 'package:socialtrader/core/api/socialtrader_api.dart';
 
-class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode, this.code});
-  final String message;
-  final int? statusCode;
-  final String? code;
+export 'package:socialtrader/core/api/models.dart';
+export 'package:socialtrader/core/api/socialtrader_api.dart';
 
-  @override
-  String toString() => message;
-}
-
-class PreparedTx {
-  PreparedTx({
-    required this.to,
-    required this.data,
-    required this.value,
-    required this.chainId,
-    required this.description,
-  });
-
-  final String to;
-  final String data;
-  final String value;
-  final int chainId;
-  final String description;
-
-  factory PreparedTx.fromJson(Map<String, dynamic> j) => PreparedTx(
-        to: j['to'] as String,
-        data: j['data'] as String,
-        value: (j['value'] ?? '0').toString(),
-        chainId: (j['chain_id'] as num).toInt(),
-        description: (j['description'] ?? '').toString(),
-      );
-}
-
-class BookLevel {
-  BookLevel({required this.price, required this.size});
-  final String price;
-  final String size;
-}
-
-class BookSnapshot {
-  BookSnapshot({
-    required this.bids,
-    required this.asks,
-    this.lastTradePrice,
-    this.bestBid,
-    this.bestAsk,
-  });
-
-  final List<BookLevel> bids;
-  final List<BookLevel> asks;
-  final String? lastTradePrice;
-  final String? bestBid;
-  final String? bestAsk;
-
-  factory BookSnapshot.fromJson(Map<String, dynamic> j) {
-    List<BookLevel> parse(String key) {
-      final raw = j[key];
-      if (raw is! List) return [];
-      return raw
-          .map((e) => BookLevel(
-                price: '${(e as Map)['price']}',
-                size: '${e['size']}',
-              ))
-          .toList();
-    }
-
-    return BookSnapshot(
-      bids: parse('bids'),
-      asks: parse('asks'),
-      lastTradePrice: j['last_trade_price']?.toString(),
-      bestBid: j['best_bid']?.toString(),
-      bestAsk: j['best_ask']?.toString(),
-    );
-  }
-}
-
-class VaultBalance {
-  VaultBalance({required this.free, required this.reserved, required this.claimable});
-  final String free;
-  final String reserved;
-  final String claimable;
-
-  factory VaultBalance.fromJson(Map<String, dynamic> j) => VaultBalance(
-        free: '${j['free'] ?? 0}',
-        reserved: '${j['reserved'] ?? 0}',
-        claimable: '${j['claimable'] ?? 0}',
-      );
-}
-
-class ApiClient {
+/// Connect-protocol JSON client: `POST {base}/socialtrader.v1.<Service>/<Method>` with a JSON body.
+/// Connect errors arrive as `{"code": "...", "message": "..."}` and surface as [ApiException].
+class ApiClient implements SocialTraderApi {
   ApiClient({required this.baseUrl, http.Client? client}) : _client = client ?? http.Client();
 
   final String baseUrl;
   final http.Client _client;
 
-  Uri _u(String path) => Uri.parse('$baseUrl$path');
+  static const _jsonHeaders = {'Content-Type': 'application/json'};
 
-  Future<Map<String, dynamic>> _get(String path) async {
-    final res = await _client.get(_u(path));
-    return _decode(res);
-  }
-
-  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> _call(String service, String method, Map<String, dynamic> body) async {
     final res = await _client.post(
-      _u(path),
-      headers: {'Content-Type': 'application/json'},
+      Uri.parse('$baseUrl/socialtrader.v1.$service/$method'),
+      headers: _jsonHeaders,
       body: jsonEncode(body),
     );
     return _decode(res);
   }
 
+  Future<Map<String, dynamic>> _get(String path) async => _decode(await _client.get(Uri.parse('$baseUrl$path')));
+
   Map<String, dynamic> _decode(http.Response res) {
-    final map = jsonDecode(res.body.isEmpty ? '{}' : res.body);
-    if (res.statusCode >= 400) {
-      if (map is Map<String, dynamic>) {
-        throw ApiException(
-          map['message']?.toString() ?? map['error']?.toString() ?? 'HTTP ${res.statusCode}',
-          statusCode: res.statusCode,
-          code: map['error']?.toString(),
-        );
-      }
-      throw ApiException('HTTP ${res.statusCode}', statusCode: res.statusCode);
+    Object? parsed;
+    try {
+      parsed = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
+    } catch (_) {
+      parsed = null;
     }
-    if (map is Map<String, dynamic>) return map;
-    return {'data': map};
+    final map = parsed is Map ? Map<String, dynamic>.from(parsed) : null;
+    if (res.statusCode >= 400) {
+      throw ApiException(
+        map?['message']?.toString() ?? map?['error']?.toString() ?? 'HTTP ${res.statusCode}',
+        statusCode: res.statusCode,
+        code: map?['code']?.toString() ?? map?['error']?.toString(),
+      );
+    }
+    return map ?? {'data': parsed};
   }
 
-  Future<Map<String, dynamic>> status() => _get('/v1/system/status');
+  static Map<String, dynamic> _obj(Map<String, dynamic> j, String key) =>
+      j[key] is Map ? Map<String, dynamic>.from(j[key] as Map) : j;
 
-  Future<Map<String, bool>> flags() async {
-    final j = await _get('/v1/system/flags');
-    return j.map((k, v) => MapEntry(k, v == true));
+  static List<Map<String, dynamic>> _arr(Map<String, dynamic> j, String key) {
+    final v = j[key];
+    if (v is! List) return const [];
+    return v.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
-  Future<Map<String, dynamic>> addresses() => _get('/v1/system/addresses');
+  @override
+  Future<AgentInfo> agent() async => AgentInfo.fromJson(await _get('/v1/agent'));
 
-  Future<List<Map<String, dynamic>>> markets() async {
-    final j = await _get('/v1/markets');
-    final list = j['markets'];
-    if (list is! List) return [];
-    return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-  }
+  @override
+  Future<List<Market>> listMarkets() async =>
+      _arr(await _call('MarketService', 'ListMarkets', {}), 'markets').map(Market.fromJson).toList();
 
-  Future<BookSnapshot> book(String marketId) async {
-    final j = await _get('/v1/markets/$marketId/book');
-    return BookSnapshot.fromJson(j);
-  }
+  @override
+  Future<BookSnapshot> getBook(String marketId) async =>
+      BookSnapshot.fromJson(await _call('MarketService', 'GetBook', {'marketId': marketId}));
 
-  Future<Map<String, dynamic>> platformCapabilities() => _get('/v1/platform/capabilities');
+  @override
+  Future<List<Pool>> listPools() async =>
+      _arr(await _call('PoolService', 'ListPools', {}), 'pools').map(Pool.fromJson).toList();
 
-  Future<Map<String, VaultBalance>> portfolio(String address) async {
-    final j = await _get('/v1/portfolio/$address');
+  @override
+  Future<Pool> getPool(String address) async =>
+      Pool.fromJson(_obj(await _call('PoolService', 'GetPool', {'pool': address}), 'pool'));
+
+  @override
+  Future<Membership> getMembership(String pool, String wallet) async => Membership.fromJson(
+    _obj(await _call('PoolService', 'GetMembership', {'pool': pool, 'wallet': wallet}), 'membership'),
+  );
+
+  @override
+  Future<PoolPerformance> getPoolPerformance(String pool) async =>
+      PoolPerformance.fromJson(await _call('PoolService', 'GetPoolPerformance', {'pool': pool}));
+
+  @override
+  Future<PreparedTx> preparePoolDeposit({
+    required String pool,
+    required String assets,
+    required String receiver,
+  }) async => PreparedTx.fromJson(
+    await _call('PoolService', 'PreparePoolDeposit', {'pool': pool, 'assets': assets, 'receiver': receiver}),
+  );
+
+  @override
+  Future<PreparedTx> preparePoolRedeem({
+    required String pool,
+    required String shares,
+    required String receiver,
+  }) async => PreparedTx.fromJson(
+    await _call('PoolService', 'PreparePoolRedeem', {'pool': pool, 'shares': shares, 'receiver': receiver}),
+  );
+
+  @override
+  Future<PreparedTx> prepareLeaderOrder(LeaderOrderRequest request) async =>
+      PreparedTx.fromJson(await _call('PoolService', 'PrepareLeaderOrder', request.toJson()));
+
+  @override
+  Future<PreparedTx> prepareTx(String intent, Map<String, String> params) async =>
+      PreparedTx.fromJson(await _call('TradingService', 'PrepareTx', {'intent': intent, 'params': params}));
+
+  @override
+  Future<Map<String, VaultBalance>> getPortfolio(String wallet) async {
+    final j = await _call('TradingService', 'GetPortfolio', {'wallet': wallet});
     final bals = j['balances'];
     if (bals is! Map) return {};
-    return bals.map((k, v) => MapEntry(
-          k.toString(),
-          VaultBalance.fromJson(Map<String, dynamic>.from(v as Map)),
-        ));
-  }
-
-  Future<PreparedTx> prepare(String intent, Map<String, String> params) async {
-    final j = await _post('/v1/tx/prepare', {
-      'intent': intent,
-      'params': params,
-    });
-    return PreparedTx.fromJson(j);
-  }
-
-  /// On-chain fill leaderboard (verification_tier: indexed | finalized).
-  Future<List<Map<String, dynamic>>> leaderboard() async {
-    final j = await _get('/v1/leaderboard');
-    final list = j['traders'];
-    if (list is! List) return [];
-    return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-  }
-
-  Future<Map<String, dynamic>?> profile(String wallet) async {
-    try {
-      return await _get('/v1/profiles/$wallet');
-    } catch (_) {
-      return null;
-    }
+    return bals.map((k, v) => MapEntry(k.toString(), VaultBalance.fromJson(Map<String, dynamic>.from(v as Map))));
   }
 }

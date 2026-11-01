@@ -25,7 +25,8 @@ Professional modular layout for **scale, multi-market growth, and platform reuse
 └───────┬─────────────────┬───────────────────┬───────────────┘
         │                 │                   │
    Sonic CLOB        PostgreSQL*         NATS* / Valkey*
-   (multi-market)    (indexer later)     (events later)
+   + StrategyPool    (indexer later)     (events later)
+   (multi-market)
 
 * Wired when Frame/datastore enabled; LP-1.0 can run chain-direct.
 ```
@@ -72,6 +73,17 @@ services/api/
 
 LP-1.0 ships **Noop** implementations so trading runs standalone. Swap implementations without changing `business.TradingService`.
 
+## Group pools (StrategyPool)
+
+A chat group trades as one on-chain identity. `PoolFactory.createPool` (callers holding `POOL_CREATOR_ROLE`,
+behind `FEATURE_STRATEGY_POOL`) deploys one `StrategyPool` per group and market. Members deposit quote and
+receive shares; the pool itself holds the funds in `AssetVault` and the leader places orders on the
+`OrderBook` through it, so the vault needs no new roles and gas does not grow with member count. NAV is the
+pool's quote buckets plus base inventory marked at the book's last trade price less 50 bps. Redeems pay from
+free quote or queue until inventory is sold; after 24 hours anyone may sell inventory for the queue.
+Governance (the pool admin, set by the factory to the timelock) can pause, cap TVL, lower the fee and
+replace the leader while paused. Design: `docs/superpowers/specs/2026-11-01-group-pool-trading-design.md` §5.
+
 ## Multi-market model
 
 See **[MULTI_MARKET.md](./MULTI_MARKET.md)**.
@@ -89,6 +101,8 @@ See **[MULTI_MARKET.md](./MULTI_MARKET.md)**.
 | Taker-pays fee incidence | On-chain settleFill |
 | Non-custodial prepare-tx | Enforced |
 | Market pause / TVL caps | On-chain |
+| Pool share accounting, payout bound, vault solvency under pool trading | Foundry invariants |
+| Stranded reserves after operator revoke | `AssetVault.forceRelease` (governance only) |
 | Feature flags | API + FeatureGate (matching gated) |
 | Graceful shutdown | API main |
 | Structured JSON logs | slog |

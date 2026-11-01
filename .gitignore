@@ -43,3 +43,10 @@ WORK_STATE.md
 
 # Build tooling
 .tmp/
+
+# Local run artifacts
+.e2e.log
+.api-setup.log
+.ui-ci.log
+.contracts-ci.log
+.api.log

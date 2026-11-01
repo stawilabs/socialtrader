@@ -28,12 +28,7 @@ Future<String> platformSendTransaction({
   if (eth == null) throw StateError('No injected wallet');
   final provider = eth as JSObject;
 
-  final tx = <String, Object?>{
-    'from': from,
-    'to': to,
-    'data': data,
-    'value': '0x0',
-  };
+  final tx = <String, Object?>{'from': from, 'to': to, 'data': data, 'value': '0x0'};
 
   final args = [
     _request('eth_sendTransaction', [tx]),

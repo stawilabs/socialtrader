@@ -4,14 +4,19 @@
 
 | Role | Where | Powers |
 |------|-------|--------|
-| DEFAULT_ADMIN | Vault, Fees, Registry, Factory, FeatureGate | Grant roles, set hooks |
+| DEFAULT_ADMIN | Vault, Fees, Registry, Factory, PoolFactory, FeatureGate | Grant roles, set hooks, `forceRelease` |
 | PAUSER | Vault | Pause deposits/withdrawals/claim |
 | MARKET_ADMIN | Vault, Registry, Factory | Token allowlist, TVL, create markets |
+| OPERATOR_ADMIN | Vault | Bind or unbind an OrderBook to a market's funds. Held by `MarketFactory` and governance only; never by a key |
 | MARKET_OPERATOR | Vault | OrderBooks only — reserve/settle |
+| POOL_CREATOR | PoolFactory | Create pools (`createPool`). Granted to the socialtrader service principal via `POOL_CREATOR` env; cannot move funds |
+| Pool admin | each StrategyPool | Pause, set TVL cap, lower performance fee, replace leader while paused. Set by `PoolFactory.poolAdmin` = governance |
 | FEE_ADMIN / FEE_CLAIMER | FeeRouter / Vault | Fee schedule, pull protocol fees |
 | FEATURE_ADMIN | FeatureGate | Settlement feature flags |
 
-**Production:** deploy with `USE_TIMELOCK=true` so DEFAULT_ADMIN moves to `TimelockController`. Set `PAUSER` to a hot ops key. Multisig should own timelock proposers.
+**Production:** deploy with `USE_TIMELOCK=true` so DEFAULT_ADMIN moves to `TimelockController`. Set `PAUSER` to a hot ops key. Multisig should own timelock proposers. `FEATURE_STRATEGY_POOL` is off unless `DEPLOY_MOCKS=true`; governance enables it through the timelock when pools go live.
+
+**Stranded reserves runbook:** if a market's operator is revoked (`setMarketOperator(..., false)`) while orders rest, user funds stay in `reserved`. Governance returns them with `AssetVault.forceRelease(user, token, marketId, amount)`; it reverts `OperatorStillActive` while any operator is bound to that market, so it can never undercut a live book.
 
 ## Progressive risk controls
 

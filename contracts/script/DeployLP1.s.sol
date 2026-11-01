@@ -10,18 +10,23 @@ import {FeeRouter} from "../src/fees/FeeRouter.sol";
 import {MarketRegistry} from "../src/clob/MarketRegistry.sol";
 import {MarketFactory} from "../src/clob/MarketFactory.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
+import {PoolFactory} from "../src/pool/PoolFactory.sol";
 
 /// @notice Full LP-1.0 deploy. Set DEPLOY_MOCKS=true for local/test tokens.
 /// @dev USE_TIMELOCK=true is the production shape: every admin role moves to a self-administered
 ///      TimelockController and the deployer key ends holding nothing but the proposer role. The hot
 ///      PAUSER key can only pause. OPERATOR_ADMIN_ROLE (binding books to user funds) is held by the
 ///      MarketFactory contract and governance only; it is never granted to a key, even locally.
+///      PoolFactory is deployed in every mode but FEATURE_STRATEGY_POOL is enabled only with mocks; in
+///      production governance flips it. POOL_CREATOR (the socialtrader service principal) may create pools
+///      and nothing else.
 contract DeployLP1 is Script {
     FeatureGate public gate;
     AssetVault public vault;
     FeeRouter public fees;
     MarketRegistry public registry;
     MarketFactory public factory;
+    PoolFactory public poolFactory;
     address public book;
     address public usdc;
     address public wS;
@@ -41,6 +46,7 @@ contract DeployLP1 is Script {
         address wsToken; // when !deployMocks
         uint256 tvlCapUsdc;
         uint256 tvlCapWs;
+        address poolCreator; // optional: granted POOL_CREATOR_ROLE on PoolFactory
     }
 
     function run() external {
@@ -60,6 +66,7 @@ contract DeployLP1 is Script {
         }
         p.tvlCapUsdc = vm.envOr("TVL_CAP_USDC", uint256(100_000e6));
         p.tvlCapWs = vm.envOr("TVL_CAP_WS", uint256(50_000e18));
+        p.poolCreator = vm.envOr("POOL_CREATOR", address(0));
     }
 
     /// @dev Deploy with explicit parameters (tests call this directly; `run` reads them from env).
@@ -124,6 +131,14 @@ contract DeployLP1 is Script {
         fees.setDefaultFees(10, 0); // 0.10% taker
         gate.setFeature(gate.FEATURE_MATCHING(), true);
 
+        poolFactory = new PoolFactory(admin, registry, vault, gate);
+        if (p.poolCreator != address(0)) {
+            poolFactory.grantRole(poolFactory.POOL_CREATOR_ROLE(), p.poolCreator);
+        }
+        if (deployMocks) {
+            gate.setFeature(gate.FEATURE_STRATEGY_POOL(), true);
+        }
+
         if (useTimelock) {
             _handOverToTimelock();
         }
@@ -136,6 +151,8 @@ contract DeployLP1 is Script {
         console2.log("FeeRouter", address(fees));
         console2.log("MarketRegistry", address(registry));
         console2.log("MarketFactory", address(factory));
+        console2.log("PoolFactory", address(poolFactory));
+        console2.log("PoolCreator", p.poolCreator);
         console2.log("OrderBook", book);
         console2.log("USDC", usdc);
         console2.log("wS", wS);
@@ -161,6 +178,8 @@ contract DeployLP1 is Script {
         factory.grantRole(factory.MARKET_ADMIN_ROLE(), governance);
         gate.grantRole(gate.DEFAULT_ADMIN_ROLE(), governance);
         gate.grantRole(gate.FEATURE_ADMIN_ROLE(), governance);
+        poolFactory.grantRole(poolFactory.DEFAULT_ADMIN_ROLE(), governance);
+        poolFactory.setPoolAdmin(governance);
 
         vault.renounceRole(vault.MARKET_ADMIN_ROLE(), admin);
         vault.renounceRole(vault.PAUSER_ROLE(), admin);
@@ -173,5 +192,6 @@ contract DeployLP1 is Script {
         factory.renounceRole(factory.DEFAULT_ADMIN_ROLE(), admin);
         gate.renounceRole(gate.FEATURE_ADMIN_ROLE(), admin);
         gate.renounceRole(gate.DEFAULT_ADMIN_ROLE(), admin);
+        poolFactory.renounceRole(poolFactory.DEFAULT_ADMIN_ROLE(), admin);
     }
 }

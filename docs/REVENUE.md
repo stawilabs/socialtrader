@@ -28,11 +28,21 @@ cast send $FEEROUTER "withdrawProtocolFees(address,uint256)" $USDC $AMOUNT \
   --private-key $ADMIN_KEY --rpc-url $RPC_URL
 ```
 
+## Pool performance fee (StrategyPool)
+
+Each group pool charges a leader performance fee of at most 20% (`performanceFeeBps` ≤ 2000, set at
+creation, lowerable by governance once live). It applies only to NAV per share above the pool's
+high-water mark and is taken on each redeem: `fee = (navPerShare - hwm) * sharesRedeemed * feeBps / 1e4`
+in quote, paid to the leader's wallet, after which the HWM rises to the current NAV per share. The fee
+never mints shares, so NAV per share is unchanged for remaining members. Protocol taker fees still accrue
+on every pool trade because the pool is the taker on the book. The protocol takes no cut of the
+performance fee in this release.
+
 ## Future
 
 | Stream | Phase |
 |--------|-------|
-| Creator / copy fee | L3 StrategyPool HWM |
+| Protocol share of pool performance fee | After pools are live |
 | Referral share | L4 |
 | FeeM gas rebate | Register early; ops L4 |
 

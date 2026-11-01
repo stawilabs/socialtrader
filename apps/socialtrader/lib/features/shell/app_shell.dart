@@ -3,8 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:socialtrader/core/theme.dart';
 import 'package:socialtrader/core/wallet/wallet_service.dart';
 import 'package:socialtrader/features/app_state.dart';
-import 'package:socialtrader/features/discover/discover_screen.dart';
-import 'package:socialtrader/features/feed/feed_screen.dart';
+import 'package:socialtrader/features/groups/groups_screen.dart';
 import 'package:socialtrader/features/portfolio/portfolio_screen.dart';
 import 'package:socialtrader/features/trade/trade_screen.dart';
 import 'package:socialtrader/features/wallet/connect_sheet.dart';
@@ -21,10 +20,9 @@ class _AppShellState extends State<AppShell> {
   int index = 0;
 
   static const _destinations = [
-    (Icons.explore_outlined, Icons.explore, 'Discover'),
+    (Icons.groups_outlined, Icons.groups, 'Groups'),
     (Icons.candlestick_chart_outlined, Icons.candlestick_chart, 'Trade'),
     (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Portfolio'),
-    (Icons.dynamic_feed_outlined, Icons.dynamic_feed, 'Feed'),
   ];
 
   @override
@@ -34,12 +32,7 @@ class _AppShellState extends State<AppShell> {
     final state = context.watch<AppState>();
     final wallet = context.watch<WalletService>();
 
-    final pages = [
-      const DiscoverScreen(),
-      const TradeScreen(),
-      const PortfolioScreen(),
-      const FeedScreen(),
-    ];
+    final pages = [const GroupsScreen(), const TradeScreen(), const PortfolioScreen()];
 
     final body = Column(
       children: [
@@ -48,12 +41,7 @@ class _AppShellState extends State<AppShell> {
           MaterialBanner(
             content: Text(state.error!, style: const TextStyle(fontSize: 13)),
             backgroundColor: STTheme.red.withValues(alpha: 0.15),
-            actions: [
-              TextButton(
-                onPressed: () => state.bootstrap(),
-                child: const Text('Retry'),
-              ),
-            ],
+            actions: [TextButton(onPressed: () => state.bootstrap(), child: const Text('Retry'))],
           ),
         Expanded(child: pages[index]),
       ],
@@ -75,21 +63,16 @@ class _AppShellState extends State<AppShell> {
                     const SizedBox(height: 4),
                     Text(
                       'ST',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: STTheme.muted,
-                            fontWeight: FontWeight.w700,
-                          ),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: STTheme.muted, fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
               ),
               destinations: [
                 for (final d in _destinations)
-                  NavigationRailDestination(
-                    icon: Icon(d.$1),
-                    selectedIcon: Icon(d.$2),
-                    label: Text(d.$3),
-                  ),
+                  NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3)),
               ],
             ),
             const VerticalDivider(width: 1),
@@ -134,8 +117,7 @@ class _TopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final wallet = context.watch<WalletService>();
-    final chain = state.status?['chain_id']?.toString() ?? '—';
-    final degraded = state.status?['metrics_degraded'] == true;
+    final chain = state.chainId == 0 ? '—' : '${state.chainId}';
 
     return Container(
       padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, wide ? 24 : 16, 12),
@@ -147,10 +129,7 @@ class _TopBar extends StatelessWidget {
         children: [
           Text(
             'SocialTrader',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
-                ),
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.3),
           ),
           const SizedBox(width: 8),
           _MarketPicker(wide: wide),
@@ -162,28 +141,21 @@ class _TopBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: STTheme.border),
             ),
-            child: Text(
-              WalletService.platformLabel(),
-              style: const TextStyle(color: STTheme.muted, fontSize: 11),
-            ),
+            child: Text(WalletService.platformLabel(), style: const TextStyle(color: STTheme.muted, fontSize: 11)),
           ),
-          if (state.hasOnChainVerification) ...[
-            const SizedBox(width: 6),
-            const Tooltip(
-              message: 'Fills settle on-chain — performance is verifiable',
-              child: Icon(Icons.verified, size: 16, color: STTheme.accent),
-            ),
-          ],
           const Spacer(),
-          if (degraded)
+          if (state.isLocalNetwork)
             const Padding(
               padding: EdgeInsets.only(right: 12),
-              child: Text('DEGRADED', style: TextStyle(color: STTheme.gold, fontSize: 11)),
+              child: Text('LOCAL', style: TextStyle(color: STTheme.gold, fontSize: 11)),
             ),
           if (state.isTradingLive)
             const Padding(
               padding: EdgeInsets.only(right: 10),
-              child: Text('LIVE', style: TextStyle(color: STTheme.green, fontSize: 11, fontWeight: FontWeight.w700)),
+              child: Text(
+                'LIVE',
+                style: TextStyle(color: STTheme.green, fontSize: 11, fontWeight: FontWeight.w700),
+              ),
             ),
           Text('chain $chain', style: const TextStyle(color: STTheme.muted, fontSize: 12)),
           if (wide) ...[
@@ -221,13 +193,7 @@ class _MarketPicker extends StatelessWidget {
           value: state.selectedMarketId,
           dropdownColor: STTheme.panel,
           style: const TextStyle(color: STTheme.text, fontSize: 12, fontWeight: FontWeight.w600),
-          items: [
-            for (final m in state.markets)
-              DropdownMenuItem(
-                value: m['id']?.toString() ?? '',
-                child: Text(m['symbol']?.toString() ?? m['id']?.toString() ?? ''),
-              ),
-          ],
+          items: [for (final m in state.markets) DropdownMenuItem(value: m.id, child: Text(m.symbol))],
           onChanged: (v) {
             if (v != null) state.selectMarket(v);
           },

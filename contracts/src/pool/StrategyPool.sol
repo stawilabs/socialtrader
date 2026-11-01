@@ -387,15 +387,19 @@ contract StrategyPool is IStrategyPool, ReentrancyGuard {
     }
 
     /// @dev The leader must keep at least minLeaderSkinBps of all shares while anyone else holds shares.
+    ///      Shares the leader has already queued for redemption count as gone, so the floor cannot be
+    ///      evaded by queueing while alone and settling after members join.
     function _checkLeaderSkin() internal view {
-        _requireSkin(shares[leader], totalShares);
+        uint256 queued = queuedShares[leader];
+        _requireSkin(shares[leader] - queued, totalShares - queued);
     }
 
     /// @dev Same floor, evaluated as if `owner` had already burned `amount` (checked when a redeem is requested).
     function _checkLeaderSkinAfterBurn(address owner, uint256 amount) internal view {
-        uint256 leaderShares = shares[leader];
+        uint256 queued = queuedShares[leader];
+        uint256 leaderShares = shares[leader] - queued;
         if (owner == leader) leaderShares -= amount;
-        _requireSkin(leaderShares, totalShares - amount);
+        _requireSkin(leaderShares, totalShares - queued - amount);
     }
 
     function _requireSkin(uint256 leaderShares, uint256 total) internal view {

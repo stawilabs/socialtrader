@@ -33,6 +33,19 @@ class _TradeScreenState extends State<TradeScreen> {
     final wallet = context.watch<WalletService>();
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
+    if (state.markets.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No markets are listed on this deployment yet. Trading opens once a market is registered on chain.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: STTheme.muted, height: 1.4),
+          ),
+        ),
+      );
+    }
+
     final form = _TradeForm(
       isBuy: isBuy,
       onSide: (v) => setState(() => isBuy = v),
@@ -45,10 +58,7 @@ class _TradeScreenState extends State<TradeScreen> {
       onConnect: () => showConnectSheet(context),
     );
 
-    final book = OrderBookPanel(
-      book: state.book,
-      onRefresh: state.refreshBook,
-    );
+    final book = OrderBookPanel(book: state.book, marketLabel: state.marketLabel, onRefresh: state.refreshBook);
 
     if (wide) {
       return Padding(
@@ -82,12 +92,7 @@ class _TradeScreenState extends State<TradeScreen> {
                   const SizedBox(height: 8),
                   Text(
                     state.activityLog,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                      color: STTheme.muted,
-                      height: 1.35,
-                    ),
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: STTheme.muted, height: 1.35),
                   ),
                 ],
               ),
@@ -112,16 +117,12 @@ class _TradeScreenState extends State<TradeScreen> {
         'base_amount': baseCtrl.text.trim(),
       });
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(ioc ? 'IOC submitted' : 'Limit submitted')),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ioc ? 'IOC submitted' : 'Limit submitted')));
       }
     } catch (e) {
       state.log('ERR $e');
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$e'), backgroundColor: STTheme.red),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'), backgroundColor: STTheme.red));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -161,10 +162,7 @@ class _TradeForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Builder(
-              builder: (ctx) => SectionHeader(
-                title: 'Place order',
-                trailing: ctx.watch<AppState>().marketLabel,
-              ),
+              builder: (ctx) => SectionHeader(title: 'Place order', trailing: ctx.watch<AppState>().marketLabel),
             ),
             const SizedBox(height: 8),
             Container(
@@ -223,10 +221,7 @@ class _TradeForm extends StatelessWidget {
             TextField(
               controller: baseCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Base amount (wei)',
-                helperText: '1e18 = 1 wS · lot 1e16',
-              ),
+              decoration: const InputDecoration(labelText: 'Base amount (wei)', helperText: '1e18 = 1 wS · lot 1e16'),
             ),
             const SizedBox(height: 16),
             if (!connected)
@@ -239,18 +234,11 @@ class _TradeForm extends StatelessWidget {
                   foregroundColor: const Color(0xFF041018),
                 ),
                 child: busy
-                    ? const SizedBox(
-                        height: 18,
-                        width: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
+                    ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : Text(isBuy ? 'Limit buy' : 'Limit sell'),
               ),
               const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: busy ? null : onIoc,
-                child: const Text('IOC (take liquidity)'),
-              ),
+              OutlinedButton(onPressed: busy ? null : onIoc, child: const Text('IOC (take liquidity)')),
             ],
             const SizedBox(height: 10),
             const Text(

@@ -26,25 +26,38 @@ jobs:
 
   go:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/api
+    # Docker is available on the runner for testcontainers (Postgres).
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.22.x"
+          go-version-file: go.mod
       - name: Go vet
         run: go vet ./...
-      - name: Go test (race)
-        run: go test ./... -race -count=1
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.14.0
+      - name: Go test (race, testcontainers)
+        run: go test ./... -race -count=1 -p 1
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: OpenAPI document
+        run: go run ./tools/openapi-validate apps/default/spec/socialtrader.openapi.yaml
 
-  openapi:
+  flutter:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/socialtrader
     steps:
       - uses: actions/checkout@v4
-      - name: OpenAPI present
-        run: test -f services/api/openapi/openapi.yaml
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
 
   e2e-revenue:
     runs-on: ubuntu-latest
@@ -57,8 +70,8 @@ jobs:
         uses: foundry-rs/foundry-toolchain@v1
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.22.x"
-      - name: E2E revenue + agent + solvency
+          go-version-file: go.mod
+      - name: E2E revenue + pools against the Frame service
         run: |
           export PATH="$HOME/.foundry/bin:$PATH"
           bash scripts/e2e-revenue.sh

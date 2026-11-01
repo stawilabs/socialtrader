@@ -15,25 +15,42 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
-  nats:
-    image: nats:2.10-alpine
-    command: ["--jetstream", "--store_dir=/data", "-m", "8222"]
-    ports:
-      - "4222:4222"
-      - "8222:8222"
-    volumes:
-      - natsdata:/data
+  # One-shot setup Job: migrations (and permission manifests when
+  # PERMISSIONS_REGISTRATION_URL is set). Run with `docker compose run setup`.
+  setup:
+    build:
+      context: ../..
+      dockerfile: apps/default/Dockerfile
+    command: ["setup"]
+    environment:
+      DATABASE_URL: postgres://socialtrader:socialtrader@postgres:5432/socialtrader?sslmode=disable
+      OTEL_TRACES_EXPORTER: none
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["service"]
 
-  valkey:
-    image: valkey/valkey:8-alpine
+  service:
+    build:
+      context: ../..
+      dockerfile: apps/default/Dockerfile
+    environment:
+      DATABASE_URL: postgres://socialtrader:socialtrader@postgres:5432/socialtrader?sslmode=disable
+      HTTP_PORT: ":8080"
+      RUN_SERVICE_SECURELY: "false"
+      OTEL_TRACES_EXPORTER: none
+      CHAIN_RPC_URL: ${CHAIN_RPC_URL:-http://host.docker.internal:8545}
+      CHAIN_ID: ${CHAIN_ID:-31337}
+      ADDRESSES_FILE: /deployments/addresses.json
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+    volumes:
+      - ../../contracts/deployments/local:/deployments:ro
     ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["service"]
 
 volumes:
   pgdata:
-  natsdata:

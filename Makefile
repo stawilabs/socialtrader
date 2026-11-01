@@ -1,7 +1,11 @@
 # Service-specific configuration
 SERVICE_NAME := socialtrader
 APP_DIRS     := apps/default
-HAS_UI       := false
+HAS_UI       := true
+UI_DIR       := apps/socialtrader
+# Prefer the Flutter SDK already on PATH; Makefile.common falls back to
+# $(HOME)/flutter and can install one with `make flutter-install`.
+FLUTTER_HOME ?= $(shell d=$$(command -v flutter 2>/dev/null) && cd "$$(dirname "$$d")/.." && pwd || echo $(HOME)/flutter)
 
 export PATH := $(HOME)/.foundry/bin:$(PATH)
 
@@ -113,5 +117,5 @@ website-serve: website-sync-docs ## Hugo dev server :1313
 	cd $(ROOT)/website && hugo server -D --bind 0.0.0.0 --baseURL http://127.0.0.1:1313/
 
 .PHONY: ci
-ci: lint contracts-lint contracts-test test-race openapi-validate ## Full CI gate
+ci: lint contracts-lint contracts-test test-race vulncheck openapi-validate ui-analyze ui-test ## Full CI gate: contracts, Go, Flutter
 	@echo "CI gate passed"
