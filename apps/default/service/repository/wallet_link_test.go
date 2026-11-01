@@ -81,32 +81,57 @@ func (s *WalletLinkRepositoryTestSuite) TestWalletLink_LinkReplacesBothSides() {
 func (s *WalletLinkRepositoryTestSuite) TestLinkNonce_ConsumeOnce() {
 	s.withRepos(func(t *testing.T, ctx context.Context, _ repository.WalletLinkRepository,
 		nonces repository.LinkNonceRepository) {
+		// Expiry is judged against the clock the caller passes, never the wall
+		// clock, so a service with an injected clock (and its tests) stays
+		// consistent with the store at any time of day.
+		clock := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
 		profile := util.IDString()
 		live := &models.LinkNonce{Nonce: util.RandomAlphaNumericString(16), ProfileID: profile,
-			Message: "sign me", ExpiresAt: time.Now().Add(10 * time.Minute)}
+			Message: "sign me", ExpiresAt: clock.Add(10 * time.Minute)}
 		require.NoError(t, nonces.Create(ctx, live))
 		expired := &models.LinkNonce{Nonce: util.RandomAlphaNumericString(16), ProfileID: profile,
-			Message: "too late", ExpiresAt: time.Now().Add(-time.Minute)}
+			Message: "too late", ExpiresAt: clock.Add(-time.Minute)}
 		require.NoError(t, nonces.Create(ctx, expired))
 
-		got, err := nonces.Consume(ctx, live.Nonce, profile)
+		got, err := nonces.Consume(ctx, live.Nonce, profile, clock)
 		require.NoError(t, err)
 		require.NotNil(t, got)
 		require.Equal(t, "sign me", got.Message)
 
-		got, err = nonces.Consume(ctx, live.Nonce, profile)
+		got, err = nonces.Consume(ctx, live.Nonce, profile, clock)
 		require.NoError(t, err)
 		require.Nil(t, got, "a nonce is consumed once")
 
-		got, err = nonces.Consume(ctx, expired.Nonce, profile)
+		got, err = nonces.Consume(ctx, expired.Nonce, profile, clock)
 		require.NoError(t, err)
-		require.Nil(t, got, "an expired nonce cannot be consumed")
+		require.Nil(t, got, "a nonce expired at the caller's clock cannot be consumed")
 
 		foreign := &models.LinkNonce{Nonce: util.RandomAlphaNumericString(16), ProfileID: util.IDString(),
-			Message: "mine", ExpiresAt: time.Now().Add(10 * time.Minute)}
+			Message: "mine", ExpiresAt: clock.Add(10 * time.Minute)}
 		require.NoError(t, nonces.Create(ctx, foreign))
-		got, err = nonces.Consume(ctx, foreign.Nonce, profile)
+		got, err = nonces.Consume(ctx, foreign.Nonce, profile, clock)
 		require.NoError(t, err)
 		require.Nil(t, got, "a nonce issued to another profile cannot be consumed")
+	})
+}
+
+func (s *WalletLinkRepositoryTestSuite) TestLinkNonce_ConsumeLatestUsesTheCallersClock() {
+	s.withRepos(func(t *testing.T, ctx context.Context, _ repository.WalletLinkRepository,
+		nonces repository.LinkNonceRepository) {
+		clock := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
+		profile := util.IDString()
+		wallet := "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+		row := &models.LinkNonce{Nonce: util.RandomAlphaNumericString(16), ProfileID: profile, Wallet: wallet,
+			Message: "latest", ExpiresAt: clock.Add(10 * time.Minute)}
+		require.NoError(t, nonces.Create(ctx, row))
+
+		got, err := nonces.ConsumeLatest(ctx, profile, wallet, clock.Add(11*time.Minute))
+		require.NoError(t, err)
+		require.Nil(t, got, "past the expiry on the caller's clock there is nothing to consume")
+
+		got, err = nonces.ConsumeLatest(ctx, profile, wallet, clock.Add(time.Minute))
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.Equal(t, "latest", got.Message)
 	})
 }

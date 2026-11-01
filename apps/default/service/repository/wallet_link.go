@@ -99,10 +99,10 @@ type LinkNonceRepository interface {
 	datastore.BaseRepository[*models.LinkNonce]
 	// Consume marks the nonce used if it belongs to the profile, is unused and
 	// unexpired, and returns it; nil when it cannot be consumed.
-	Consume(ctx context.Context, nonce, profileID string) (*models.LinkNonce, error)
+	Consume(ctx context.Context, nonce, profileID string, now time.Time) (*models.LinkNonce, error)
 	// ConsumeLatest consumes the profile's newest unused, unexpired nonce
 	// issued for wallet and returns it; nil when there is none.
-	ConsumeLatest(ctx context.Context, profileID, wallet string) (*models.LinkNonce, error)
+	ConsumeLatest(ctx context.Context, profileID, wallet string, now time.Time) (*models.LinkNonce, error)
 }
 
 type linkNonceRepository struct {
@@ -118,12 +118,14 @@ func NewLinkNonceRepository(ctx context.Context, dbPool pool.Pool, workMan worke
 	}
 }
 
-func (r *linkNonceRepository) Consume(ctx context.Context, nonce, profileID string) (*models.LinkNonce, error) {
+// Consume marks the nonce used if it is unused and not expired at now, which
+// the caller supplies so that one clock (the service's) decides expiry.
+func (r *linkNonceRepository) Consume(ctx context.Context, nonce, profileID string, now time.Time) (*models.LinkNonce, error) {
 	var rows []models.LinkNonce
 	// One UPDATE … RETURNING so two concurrent consumers cannot both win.
 	err := r.Pool().DB(ctx, false).Raw(`UPDATE link_nonces SET used = true, modified_at = ?
 		WHERE nonce = ? AND profile_id = ? AND used = false AND expires_at > ? AND deleted_at IS NULL
-		RETURNING *`, time.Now(), nonce, profileID, time.Now()).Scan(&rows).Error
+		RETURNING *`, now, nonce, profileID, now).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -133,9 +135,10 @@ func (r *linkNonceRepository) Consume(ctx context.Context, nonce, profileID stri
 	return &rows[0], nil
 }
 
-func (r *linkNonceRepository) ConsumeLatest(ctx context.Context, profileID, wallet string) (*models.LinkNonce, error) {
+// ConsumeLatest consumes the profile's newest nonce for wallet that is unused
+// and not expired at now.
+func (r *linkNonceRepository) ConsumeLatest(ctx context.Context, profileID, wallet string, now time.Time) (*models.LinkNonce, error) {
 	var rows []models.LinkNonce
-	now := time.Now()
 	err := r.Pool().DB(ctx, false).Raw(`UPDATE link_nonces SET used = true, modified_at = ?
 		WHERE id = (SELECT id FROM link_nonces
 			WHERE profile_id = ? AND lower(wallet) = ? AND used = false AND expires_at > ? AND deleted_at IS NULL

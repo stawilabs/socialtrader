@@ -104,7 +104,7 @@ func (s *LinkService) LinkWallet(ctx context.Context, profileID, wallet, signatu
 	if err != nil || len(sig) != signatureLength {
 		return nil, fmt.Errorf("%w: signature must be 65 bytes of hex", ErrValidation)
 	}
-	nonce, err := s.deps.Nonces.ConsumeLatest(ctx, profileID, wallet)
+	nonce, err := s.deps.Nonces.ConsumeLatest(ctx, profileID, wallet, s.now())
 	if err != nil {
 		return nil, fmt.Errorf("consume nonce: %w", err)
 	}
