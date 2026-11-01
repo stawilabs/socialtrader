@@ -601,6 +601,17 @@ func (ix *Indexer) gatherPoolCreated(ctx context.Context, lg types.Log) (*models
 		CreatedLogIndex: created.LogIndex,
 	}
 	applySnapshot(pool, &snap)
+	// A pool already known (possibly orphaned by the rewind that led here)
+	// carries its verified binding into the re-index while room and leader
+	// are unchanged, so collision resolution sees the trust the service gave
+	// it and a verified pool is never displaced on chain ordering alone.
+	if existing, gerr := ix.repos.Pools.GetByAddressAny(ctx, pool.Address); gerr == nil {
+		if existing.RoomRef == pool.RoomRef && strings.EqualFold(existing.Leader, pool.Leader) {
+			pool.RoomVerified = existing.RoomVerified
+		}
+	} else if !data.ErrorIsNoRows(gerr) {
+		return nil, eventWrite{}, fmt.Errorf("load pool %s: %w", pool.Address, gerr)
+	}
 	ew := eventWrite{
 		event: &models.PoolEvent{
 			EventKey:    chain.EventKey(ix.cfg.ChainID, lg),
