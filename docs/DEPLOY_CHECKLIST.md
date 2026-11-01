@@ -59,4 +59,4 @@ Deploy command shape is the same as B with the variables above. After broadcast,
 - Pause deposits/withdrawals/claims: `AssetVault.set*Paused` (hot `PAUSER`).
 - Pause a pool, cap its TVL, or replace its leader while paused: pool admin (timelock).
 - Revoke a market operator and return stranded reserves: `setMarketOperator(…, false)` then `forceRelease` (timelock).
-- Service: stop the indexer by scaling to zero; data is in Postgres and the cursor resumes with a reorg check.
+- Service: stop the indexer by scaling to zero; data is in Postgres and the cursor resumes with a reorg check. A chain that no longer has the block at the cursor is treated as a reorg; when nothing stored within the rewind bound matches the chain (the database outlived its chain, or a node was pointed at a different network) the indexer refuses every poll with `cursor reset required` rather than re-indexing over foreign data. Resolve by clearing the index cursor and the derived tables, or by recreating the schema.

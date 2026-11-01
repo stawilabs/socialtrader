@@ -279,3 +279,24 @@ func (e *fakeEmitter) kindsSeen() []string {
 	defer e.mu.Unlock()
 	return append([]string(nil), e.kinds...)
 }
+
+// replaceFrom rewrites every block from `from` with a new version and moves
+// the head to newHead, which may be below the old head: the shape of a node
+// that was reset, or a database that outlived the chain it indexed.
+func (f *fakeChain) replaceFrom(from, newHead uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	last := max(f.head, newHead)
+	for n := from; n <= last; n++ {
+		f.versions[n]++
+		if f.versions[n] == 1 {
+			f.versions[n] = 2
+		}
+	}
+	f.head = newHead
+	for i := range f.logs {
+		if f.logs[i].BlockNumber >= from {
+			f.logs[i].BlockHash = f.hash(f.logs[i].BlockNumber)
+		}
+	}
+}

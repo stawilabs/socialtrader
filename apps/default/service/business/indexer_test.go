@@ -213,6 +213,72 @@ func (s *IndexerTestSuite) TestIndexer_ReorgRewindsAndReindexes() {
 	})
 }
 
+func (s *IndexerTestSuite) TestIndexer_HeadBelowCursorRewindsLikeAReorg() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		f := s.fixture(t, dep, 20)
+		f.seedCreatedAndDeposit()
+		require.NoError(t, f.indexer.Poll(f.ctx))
+
+		// The node comes back shorter: blocks from 12 are different and the
+		// head is 15, below the stored cursor of 20. The block at the cursor
+		// does not exist, which is a reorg to resolve, not an outage.
+		f.chain.removeLogsAt(12)
+		f.chain.replaceFrom(12, 15)
+
+		err := f.indexer.Poll(f.ctx)
+		require.NoError(t, err, "a missing block at the cursor must be handled as a reorg")
+		require.NotErrorIs(t, err, business.ErrChainUnavailable)
+
+		evs, err := f.repos.Events.ListByPool(f.ctx, poolAddr.Hex(), 100)
+		require.NoError(t, err)
+		blocks := []uint64{}
+		for _, e := range evs {
+			blocks = append(blocks, e.Block)
+		}
+		require.ElementsMatch(t, []uint64{10}, blocks, "the deposit at 12 is gone; the created event at 10 stays")
+
+		block, hash, err := f.repos.Cursors.Get(f.ctx, business.IndexCursorName)
+		require.NoError(t, err)
+		require.Equal(t, uint64(15), block, "the cursor follows the new, lower head")
+		require.Equal(t, f.chain.hash(15).Hex(), hash)
+	})
+}
+
+func (s *IndexerTestSuite) TestIndexer_CursorFromAnotherChainIsRefusedClearly() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		repos := business.IndexerRepos{
+			Store:       repository.NewIndexStore(dbPool),
+			Pools:       repository.NewPoolRepository(ctx, dbPool, workMan),
+			Memberships: repository.NewPoolMembershipRepository(ctx, dbPool, workMan),
+			Events:      repository.NewPoolEventRepository(ctx, dbPool, workMan),
+			Navs:        repository.NewNavSnapshotRepository(ctx, dbPool, workMan),
+			Fills:       repository.NewFillRepository(ctx, dbPool, workMan),
+			Cursors:     repository.NewIndexCursorRepository(ctx, dbPool, workMan),
+		}
+		fc := newFakeChain(60)
+		fc.pools[poolAddr] = &poolState{
+			nav: big.NewInt(1_000_000), navPerShare: big.NewInt(1_000_000_000_000_000_000),
+			totalShares: big.NewInt(1_000_000), maxTvl: big.NewInt(100_000_000_000), leader: leaderAddr,
+			feeBps: 1000, skinBps: 500, marketID: marketHash,
+			shares: map[common.Address]map[uint64]*big.Int{}, queued: map[common.Address]map[uint64]*big.Int{},
+		}
+		f := newIndexerFixtureDepth(ctx, fc, &fakeEmitter{}, repos, 2)
+		f.seedCreatedAndDeposit()
+		require.NoError(t, f.indexer.Poll(f.ctx))
+
+		// Every block is different and the chain is far shorter than the
+		// cursor: the database belongs to another chain. The indexer must say
+		// so (cursor reset required) instead of reporting the node as down.
+		f.chain.replaceFrom(1, 8)
+
+		err := f.indexer.Poll(f.ctx)
+		require.ErrorIs(t, err, business.ErrReorgTooDeep)
+		require.NotErrorIs(t, err, business.ErrChainUnavailable)
+	})
+}
+
 func (s *IndexerTestSuite) TestIndexer_ChunksLargeRanges() {
 	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
 		f := s.fixture(t, dep, 4500)

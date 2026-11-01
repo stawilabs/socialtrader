@@ -147,7 +147,11 @@ printf '%s\n' "$PK0" >"$KEY_FILE"
 chmod 600 "$KEY_FILE"
 export POOL_CREATOR_KEY_FILE="$KEY_FILE"
 
-echo "    running setup (migrations)..."
+# Each run deploys to a fresh chain, so the database must be fresh too: a
+# cursor left by a previous run points at blocks this anvil never had.
+docker compose -f "$COMPOSE" exec -T postgres psql -q -U socialtrader -d socialtrader \
+  -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;' >/dev/null
+echo "    running setup (migrations on a fresh schema)..."
 "$API_BIN" setup >"${ROOT}/.api-setup.log" 2>&1 || { echo "FAIL: setup"; tail -40 "${ROOT}/.api-setup.log"; exit 1; }
 
 "$API_BIN" >"${ROOT}/.api.log" 2>&1 &

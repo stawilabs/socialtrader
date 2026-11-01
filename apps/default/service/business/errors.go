@@ -16,6 +16,10 @@ var (
 	// ErrChainUnavailable is a chain read that could not be served: no reader
 	// for the market or the node failed. Never an empty success.
 	ErrChainUnavailable = errors.New("chain unavailable")
+	// ErrBlockMissing is a block the node answered for but does not have:
+	// the chain is shorter than the caller assumed. It is a reorg signal for
+	// the indexer, not an outage.
+	ErrBlockMissing = errors.New("block not on chain")
 	// ErrUnauthenticated is a call that needs a profile but has none.
 	ErrUnauthenticated = errors.New("unauthenticated")
 	// ErrPermissionDenied is a caller acting on something that is not theirs.

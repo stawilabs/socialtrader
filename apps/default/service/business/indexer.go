@@ -175,16 +175,21 @@ func (ix *Indexer) Poll(ctx context.Context) error {
 }
 
 // checkReorg compares the stored hash at the cursor with the chain. On a
-// mismatch it walks back through the blocks rows were stored from until one
-// still matches the chain and rewinds to the block after it; with no stored
-// evidence it rewinds a full reorg depth. A mismatch older than
-// maxRewindFactor reorg depths is refused (ErrReorgTooDeep).
+// mismatch, or when the chain no longer has a block at the cursor, it walks
+// back through the blocks rows were stored from until one still matches the
+// chain and rewinds to the block after it; with no stored evidence it rewinds
+// a full reorg depth. A mismatch older than maxRewindFactor reorg depths is
+// refused (ErrReorgTooDeep).
 func (ix *Indexer) checkReorg(ctx context.Context, cursor uint64, cursorHash string) (uint64, error) {
 	hdr, err := ix.header(ctx, new(big.Int).SetUint64(cursor))
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrBlockMissing):
+		// The chain is shorter than the cursor (node reset, or a database
+		// that outlived its chain): the block at the cursor is gone, which
+		// is the same situation as a changed hash.
+	case err != nil:
 		return 0, err
-	}
-	if hdr.Hash().Hex() == cursorHash {
+	case hdr.Hash().Hex() == cursorHash:
 		return cursor + 1, nil
 	}
 	rewindTo, err := ix.findRewindHeight(ctx, cursor)
@@ -214,6 +219,9 @@ func (ix *Indexer) findRewindHeight(ctx context.Context, cursor uint64) (uint64,
 			return 0, fmt.Errorf("%w: cursor %d, oldest unmatched %d", ErrReorgTooDeep, cursor, sb.Block)
 		}
 		hdr, herr := ix.header(ctx, new(big.Int).SetUint64(sb.Block))
+		if errors.Is(herr, ErrBlockMissing) {
+			continue // above the new head: cannot match
+		}
 		if herr != nil {
 			return 0, herr
 		}
@@ -756,11 +764,11 @@ func bigString(v *big.Int) string {
 
 func (ix *Indexer) header(ctx context.Context, number *big.Int) (*types.Header, error) {
 	hdr, err := ix.src.HeaderByNumber(ctx, number)
+	if errors.Is(err, ethereum.NotFound) || (err == nil && (hdr == nil || hdr.Number == nil)) {
+		return nil, fmt.Errorf("%w: header %v", ErrBlockMissing, number)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: header: %w", ErrChainUnavailable, err)
-	}
-	if hdr == nil || hdr.Number == nil {
-		return nil, fmt.Errorf("%w: header: empty", ErrChainUnavailable)
 	}
 	return hdr, nil
 }
