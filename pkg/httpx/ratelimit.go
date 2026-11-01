@@ -17,6 +17,11 @@ import (
 // flood of new addresses cannot churn a throttled bucket out of the table.
 const evictionGrace = time.Second
 
+// idleExpiry is how long an untouched entry stays in the table; expired
+// entries are dropped on every call, so the table empties over time rather
+// than only when it is full.
+const idleExpiry = 10 * time.Minute
+
 const (
 	// overflowShards is the fixed number of overflow buckets, chosen by a hash
 	// of the client's coarse prefix, so overflow state is bounded and one
@@ -202,13 +207,15 @@ func (l *RateLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	l.expireIdle(now)
 	el, ok := l.visitors[key]
 	if !ok {
 		prefix := coarsePrefixOfKey(key)
-		if l.perPrefix[prefix] >= l.prefixCap() {
-			// One coarse prefix may not fill the table: at its cap it is
-			// served from its own overflow shard.
-			return l.overflowFor(prefix).Allow()
+		if l.perPrefix[prefix] >= l.prefixCap() && !l.reclaimStale(prefix, now) {
+			// One coarse prefix may not fill the table: at its cap, with
+			// every entry of its own fresh, it is served from its overflow
+			// shard.
+			return l.overflowFor(prefix).AllowN(now, 1)
 		}
 		// Evict the least recently seen, but never a visitor seen within the
 		// grace period: churned addresses may fill the table, they may not
@@ -223,7 +230,7 @@ func (l *RateLimiter) allow(key string) bool {
 		if len(l.visitors) >= l.maxVisitors {
 			// The cap is a hard invariant: with nothing evictable the
 			// newcomer draws from its prefix's overflow shard.
-			return l.overflowFor(prefix).Allow()
+			return l.overflowFor(prefix).AllowN(now, 1)
 		}
 		el = l.order.PushBack(&visitor{key: key, prefix: prefix, limiter: rate.NewLimiter(l.rps, l.burst), seen: now})
 		l.visitors[key] = el
@@ -232,7 +239,38 @@ func (l *RateLimiter) allow(key string) bool {
 		el.Value.(*visitor).seen = now
 		l.order.MoveToBack(el)
 	}
-	return el.Value.(*visitor).limiter.Allow()
+	// Buckets refill on the limiter's clock, so it is the one source of time.
+	return el.Value.(*visitor).limiter.AllowN(now, 1)
+}
+
+// expireIdle drops entries idle for longer than idleExpiry from the front of
+// the LRU; amortised, since the front is always the least recently seen.
+func (l *RateLimiter) expireIdle(now time.Time) {
+	for {
+		oldest := l.order.Front()
+		if oldest == nil || now.Sub(oldest.Value.(*visitor).seen) < idleExpiry {
+			return
+		}
+		l.remove(oldest)
+	}
+}
+
+// reclaimStale frees one of prefix's own entries that is past the eviction
+// grace, walking the bounded LRU from the least recently seen. It reports
+// whether a slot was freed.
+func (l *RateLimiter) reclaimStale(prefix string, now time.Time) bool {
+	for el := l.order.Front(); el != nil; el = el.Next() {
+		v := el.Value.(*visitor)
+		if now.Sub(v.seen) < evictionGrace {
+			// Entries are ordered by last-seen, so nothing beyond is stale.
+			return false
+		}
+		if v.prefix == prefix {
+			l.remove(el)
+			return true
+		}
+	}
+	return false
 }
 
 // remove drops a tabled visitor and its prefix count.

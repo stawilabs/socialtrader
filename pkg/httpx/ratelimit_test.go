@@ -248,3 +248,65 @@ func TestRateLimit_PerPrefixCapHolds(t *testing.T) {
 	require.LessOrEqual(t, rl.Visitors(), maxVisitors)
 	require.LessOrEqual(t, rl.OverflowShards(), 256)
 }
+
+func TestRateLimit_PrefixReclaimsStaleEntriesBeforeOverflow(t *testing.T) {
+	const maxVisitors = 64
+	rl := httpx.NewRateLimiter(1, 1, nil, maxVisitors)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	rl.SetClock(func() time.Time { return now })
+	h := rl.Middleware(okHandler())
+	perPrefix := maxVisitors / 16 // 4
+
+	// Fill the prefix's allowance with entries that then go stale.
+	for i := range perPrefix {
+		require.Equal(t, http.StatusOK, hit(h, fmt.Sprintf("[2001:db8:1:%x::1]:443", i), ""))
+	}
+	require.Equal(t, perPrefix, rl.Visitors())
+	now = now.Add(2 * time.Second) // past the eviction grace
+
+	// A new /64 in the same prefix reclaims one of its own stale entries and
+	// gets a real bucket: the table stays at the cap, and the overflow shard
+	// is untouched, so a further newcomer is also admitted.
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:ff::1]:443", ""))
+	require.Equal(t, perPrefix, rl.Visitors())
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:fe::1]:443", ""), "another stale entry is reclaimed too")
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "[2001:db8:1:fe::1]:444", ""), "its own bucket, one burst")
+
+	// With every entry of the prefix fresh, newcomers fall back to overflow.
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:a::1]:443", ""))
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:b::1]:443", ""))
+	require.Equal(t, perPrefix, rl.Visitors())
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:c::1]:443", ""), "served from the overflow shard")
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "[2001:db8:1:d::1]:443", ""), "the shard is exhausted")
+	require.Equal(t, perPrefix, rl.Visitors(), "fresh entries are never evicted for a newcomer")
+}
+
+func TestRateLimit_IdleEntriesExpire(t *testing.T) {
+	rl := httpx.NewRateLimiter(1, 1, nil, 1000)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	rl.SetClock(func() time.Time { return now })
+	h := rl.Middleware(okHandler())
+	for i := range 20 {
+		hit(h, fmt.Sprintf("203.0.%d.1:1", i), "")
+	}
+	require.Equal(t, 20, rl.Visitors())
+
+	// Nine minutes later nothing has expired; a request keeps its entry alive.
+	now = now.Add(9 * time.Minute)
+	require.Equal(t, http.StatusOK, hit(h, "203.0.0.1:1", ""))
+	require.Equal(t, 20, rl.Visitors())
+
+	// Past ten minutes idle the untouched entries are dropped on the next
+	// call, without the table having to be full; the refreshed one stays.
+	now = now.Add(2 * time.Minute)
+	require.Equal(t, http.StatusOK, hit(h, "198.51.100.1:1", ""))
+	require.Equal(t, 2, rl.Visitors(), "203.0.0.1 (seen 2 minutes ago) and the newcomer")
+	// The live entry is served from its own (refilled) bucket: no new table
+	// entry is created for it.
+	require.Equal(t, http.StatusOK, hit(h, "203.0.0.1:2", ""))
+	require.Equal(t, 2, rl.Visitors(), "a live entry is reused, not re-created")
+
+	// An expired visitor returns as a newcomer with a fresh bucket.
+	require.Equal(t, http.StatusOK, hit(h, "203.0.5.1:1", ""))
+	require.Equal(t, 3, rl.Visitors())
+}
