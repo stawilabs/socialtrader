@@ -12,8 +12,13 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// RateLimiter is a per-client token bucket keyed on the peer address, or on
-// the client behind trusted proxies, with a bounded visitor table.
+// evictionGrace protects a visitor seen this recently from eviction, so a
+// flood of new addresses cannot churn a throttled bucket out of the table.
+const evictionGrace = time.Second
+
+// RateLimiter is a per-client token bucket keyed on the peer address (IPv4)
+// or its /64 prefix (IPv6), or on the client behind trusted proxies, with a
+// bounded visitor table.
 type RateLimiter struct {
 	rps         rate.Limit
 	burst       int
@@ -48,6 +53,13 @@ func NewRateLimiter(rps float64, burst int, trusted []*net.IPNet, maxVisitors in
 	}
 }
 
+// SetClock replaces the clock (tests).
+func (l *RateLimiter) SetClock(now func() time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.now = now
+}
+
 // Middleware refuses requests over the limit with 429.
 func (l *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,8 +81,10 @@ func (l *RateLimiter) Visitors() int {
 
 // KeyFor is the client key: the RemoteAddr host unless it is a trusted
 // proxy, then the right-most X-Forwarded-For hop that is not itself a
-// trusted proxy (so a client cannot prepend hops to pick its own key). With
-// every hop trusted the left-most is used; with no usable hop, the proxy.
+// trusted proxy (so a client cannot prepend hops to pick its own key). Every
+// header line is read, in order, so a second line cannot bypass the walk.
+// With every hop trusted the left-most is used; with no usable hop, the
+// proxy. IPv6 clients are keyed by their /64, IPv4 by the full address.
 func (l *RateLimiter) KeyFor(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -81,23 +95,33 @@ func (l *RateLimiter) KeyFor(r *http.Request) string {
 		return host
 	}
 	if !l.isTrusted(peer) {
-		return peer.String()
+		return clientKey(peer)
 	}
 	var hops []net.IP
-	for _, raw := range strings.Split(r.Header.Get("X-Forwarded-For"), ",") {
+	for _, raw := range strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",") {
 		if ip := net.ParseIP(strings.TrimSpace(raw)); ip != nil {
 			hops = append(hops, ip)
 		}
 	}
 	for i := len(hops) - 1; i >= 0; i-- {
 		if !l.isTrusted(hops[i]) {
-			return hops[i].String()
+			return clientKey(hops[i])
 		}
 	}
 	if len(hops) > 0 {
-		return hops[0].String()
+		return clientKey(hops[0])
 	}
-	return peer.String()
+	return clientKey(peer)
+}
+
+// clientKey is the full address for IPv4 and the /64 prefix for IPv6, the
+// smallest allocation a single subscriber usually holds.
+func clientKey(ip net.IP) string {
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	masked := ip.Mask(net.CIDRMask(64, 128))
+	return (&net.IPNet{IP: masked, Mask: net.CIDRMask(64, 128)}).String()
 }
 
 func (l *RateLimiter) isTrusted(ip net.IP) bool {
@@ -115,9 +139,12 @@ func (l *RateLimiter) allow(key string) bool {
 	now := l.now()
 	el, ok := l.visitors[key]
 	if !ok {
+		// Evict the least recently seen, but never a visitor seen within the
+		// grace period: churned addresses may fill the table, they may not
+		// reset an active (possibly throttled) bucket.
 		for len(l.visitors) >= l.maxVisitors {
 			oldest := l.order.Front()
-			if oldest == nil {
+			if oldest == nil || now.Sub(oldest.Value.(*visitor).seen) < evictionGrace {
 				break
 			}
 			delete(l.visitors, oldest.Value.(*visitor).key)

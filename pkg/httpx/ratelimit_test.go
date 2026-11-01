@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -76,15 +77,20 @@ func TestRateLimit_UsesForwardedForFromTrustedProxy(t *testing.T) {
 
 func TestRateLimit_EvictsWhenFull(t *testing.T) {
 	rl := httpx.NewRateLimiter(1, 1, nil, 3)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	rl.SetClock(func() time.Time { return now })
 	h := rl.Middleware(okHandler())
 	for _, ip := range []string{"203.0.113.1", "203.0.113.2", "203.0.113.3"} {
 		require.Equal(t, http.StatusOK, hit(h, ip+":1", ""))
+		now = now.Add(time.Second)
 	}
 	require.Equal(t, 3, rl.Visitors())
-	// The first visitor is the least recently seen and gets evicted when a
-	// fourth arrives; the map never grows past maxVisitors.
+	// Once the oldest visitor is past the grace period it is evicted when a
+	// fourth arrives; the table never grows past maxVisitors.
+	now = now.Add(time.Second)
 	require.Equal(t, http.StatusOK, hit(h, "203.0.113.4:1", ""))
 	require.Equal(t, 3, rl.Visitors())
+	now = now.Add(2 * time.Second)
 	require.Equal(t, http.StatusOK, hit(h, "203.0.113.1:1", ""), "an evicted visitor starts with a fresh bucket")
 	require.Equal(t, 3, rl.Visitors())
 	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.113.1:2", ""))
@@ -99,4 +105,57 @@ func TestParseTrustedProxyCIDRs(t *testing.T) {
 	nets, err = httpx.ParseCIDRs("")
 	require.NoError(t, err)
 	require.Empty(t, nets)
+}
+
+func TestRateLimit_IPv6SharesBucketWithinSlash64(t *testing.T) {
+	rl := httpx.NewRateLimiter(1, 2, nil, 100)
+	h := rl.Middleware(okHandler())
+
+	// Three addresses in one /64: one bucket, so the third request is refused.
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:2::1]:443", ""))
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:2::2]:443", ""))
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "[2001:db8:1:2:ffff::9]:443", ""),
+		"churning addresses inside a /64 must not reset the bucket")
+	require.Equal(t, "2001:db8:1:2::/64", rl.KeyFor(&http.Request{RemoteAddr: "[2001:db8:1:2::1]:443", Header: http.Header{}}))
+
+	// Another /64 is another client; IPv4 keeps the full address.
+	require.Equal(t, http.StatusOK, hit(h, "[2001:db8:1:3::1]:443", ""))
+	require.Equal(t, "203.0.113.5", rl.KeyFor(&http.Request{RemoteAddr: "203.0.113.5:1", Header: http.Header{}}))
+
+	// The same applies to a client behind a trusted proxy.
+	trusted := cidrs(t, "10.0.0.0/8")
+	rl2 := httpx.NewRateLimiter(1, 1, trusted, 100)
+	require.Equal(t, "2001:db8:1:2::/64", rl2.KeyFor(&http.Request{RemoteAddr: "10.0.0.1:1",
+		Header: http.Header{"X-Forwarded-For": []string{"2001:db8:1:2::77"}}}))
+}
+
+func TestRateLimit_RecentlySeenVisitorsAreNotEvicted(t *testing.T) {
+	rl := httpx.NewRateLimiter(1, 1, nil, 2)
+	h := rl.Middleware(okHandler())
+	require.Equal(t, http.StatusOK, hit(h, "203.0.113.1:1", ""))
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.113.1:2", ""), "throttled")
+	require.Equal(t, http.StatusOK, hit(h, "203.0.113.2:1", ""))
+	// The table is full of visitors seen within the last second: a newcomer
+	// gets a bucket but cannot evict them, so the throttled one stays throttled.
+	require.Equal(t, http.StatusOK, hit(h, "203.0.113.3:1", ""))
+	require.Equal(t, http.StatusTooManyRequests, hit(h, "203.0.113.1:3", ""),
+		"churning new addresses must not reset a throttled bucket")
+	require.GreaterOrEqual(t, rl.Visitors(), 2)
+}
+
+func TestRateLimit_MultipleForwardedForLinesHandled(t *testing.T) {
+	trusted := cidrs(t, "10.0.0.0/8")
+	rl := httpx.NewRateLimiter(1, 1, trusted, 100)
+	// Two header lines: the client's own forged line first, then the proxy's.
+	// Joined in order, the right-most non-trusted hop is still the real client.
+	req := &http.Request{RemoteAddr: "10.0.0.1:1", Header: http.Header{}}
+	req.Header.Add("X-Forwarded-For", "198.51.100.7")
+	req.Header.Add("X-Forwarded-For", "203.0.113.9, 10.0.0.2")
+	require.Equal(t, "203.0.113.9", rl.KeyFor(req))
+
+	// A forged second line with only trusted hops cannot hide the client either.
+	req = &http.Request{RemoteAddr: "10.0.0.1:1", Header: http.Header{}}
+	req.Header.Add("X-Forwarded-For", "203.0.113.9")
+	req.Header.Add("X-Forwarded-For", "10.0.0.5")
+	require.Equal(t, "203.0.113.9", rl.KeyFor(req))
 }
