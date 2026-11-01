@@ -71,6 +71,19 @@ func (bs *BaseTestSuite) CreateService(
 	depOpts *definition.DependencyOption,
 	opts ...frame.Option,
 ) (context.Context, *frame.Service) {
+	return bs.CreateServiceWith(t, depOpts, frametests.WithNoopDriver(),
+		func(context.Context, *frame.Service) []frame.Option { return opts })
+}
+
+// CreateServiceWith is CreateService with an explicit server driver and a
+// builder that sees the service before Init (the app wiring needs its
+// managers). Use frametests.WithHTTPTestDriver to serve HTTP in a test.
+func (bs *BaseTestSuite) CreateServiceWith(
+	t *testing.T,
+	depOpts *definition.DependencyOption,
+	driver frame.Option,
+	build func(ctx context.Context, svc *frame.Service) []frame.Option,
+) (context.Context, *frame.Service) {
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
 
 	ctx := t.Context()
@@ -99,7 +112,7 @@ func (bs *BaseTestSuite) CreateService(
 	ctx, svc := frame.NewServiceWithContext(t.Context(),
 		frame.WithName("socialtrader tests"),
 		frame.WithConfig(&cfg),
-		frametests.WithNoopDriver(),
+		driver,
 		frame.WithDatastore())
 
 	dbManager := svc.DatastoreManager()
@@ -109,7 +122,7 @@ func (bs *BaseTestSuite) CreateService(
 
 	// Register queue handlers and event handlers BEFORE Run() so subscribers
 	// start during initServer with handlers already registered.
-	svc.Init(ctx, opts...)
+	svc.Init(ctx, build(ctx, svc)...)
 
 	// WithNoopDriver (frame v2.0.3+), Run returns after startups complete
 	// without shutting down queues/workerpool — keep service alive until Stop.
