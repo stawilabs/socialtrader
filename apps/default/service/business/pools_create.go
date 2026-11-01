@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/pitabwire/frame/v3/data"
@@ -38,6 +39,10 @@ type CreatePoolResult struct {
 	Pool   string
 	TxHash string
 }
+
+// reservationTTL bounds a room reservation a crashed request left behind; it
+// covers waiting for createPool to mine.
+const reservationTTL = 2 * time.Minute
 
 // roomCreatorRoles are the chat room roles allowed to bind a pool to a room.
 var roomCreatorRoles = map[string]bool{"owner": true, "admin": true}
@@ -99,16 +104,36 @@ func (s *PoolService) CreatePool(ctx context.Context, profileID string, req Crea
 		return CreatePoolResult{}, err
 	}
 
+	// Hold the room in the database before anything is sent: two concurrent
+	// requests for one room cannot both pass the duplicate check.
+	reserved, err := s.repos.Reservations.Reserve(ctx, roomRef, profileID, reservationTTL)
+	if err != nil {
+		return CreatePoolResult{}, fmt.Errorf("reserve room: %w", err)
+	}
+	if !reserved {
+		return CreatePoolResult{}, fmt.Errorf("%w: a pool is being created for room %s", ErrAlreadyExists, roomRef)
+	}
+	release := func() {
+		if rerr := s.repos.Reservations.Release(ctx, roomRef); rerr != nil {
+			util.Log(ctx).WithError(rerr).WithField("room_ref", roomRef).Warn("pools -- could not release room reservation")
+		}
+	}
+
 	if _, err = s.repos.Pools.GetByRoomRef(ctx, roomRef); err == nil {
+		release()
 		return CreatePoolResult{}, fmt.Errorf("%w: room %s already has a pool", ErrAlreadyExists, roomRef)
 	} else if !data.ErrorIsNoRows(err) {
+		release()
 		return CreatePoolResult{}, fmt.Errorf("load pool by room: %w", err)
 	}
 
 	res, err := s.creator.CreatePool(ctx, params)
 	if err != nil {
+		release()
 		return CreatePoolResult{}, fmt.Errorf("%w: create pool: %w", ErrChainUnavailable, err)
 	}
+	// From here the pool row carries the room; the reservation has done its job.
+	defer release()
 	// Record the pool now so the room can use it before the indexer catches
 	// up; the indexer's upsert of the same address is idempotent.
 	pool := &models.Pool{

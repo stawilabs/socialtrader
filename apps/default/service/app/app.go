@@ -113,6 +113,7 @@ func Options(ctx context.Context, svc *frame.Service, cfg *aconfig.SocialTraderC
 
 	pools := business.NewPoolService(business.PoolRepos{
 		Pools: poolRepo, Memberships: membershipRepo, Navs: navRepo, Links: linkRepo,
+		Reservations: repository.NewRoomReservationRepository(ctx, dbPool, workMan),
 	}, markets, preparer, deps.Backend, cfg.IndexerReorgDepth)
 	pools.SetPoolReader(chain.NewPoolReader(deps.Backend))
 	pools.SetChat(deps.Chat)

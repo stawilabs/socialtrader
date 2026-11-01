@@ -2,10 +2,12 @@ package business_test
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/pitabwire/frame/v3/frametests/definition"
@@ -26,16 +28,25 @@ type fakeCreator struct {
 	calls []chain.CreatePoolParams
 	pool  common.Address
 	err   error
+	delay time.Duration
 }
 
 func (f *fakeCreator) CreatePool(_ context.Context, p chain.CreatePoolParams) (chain.CreatePoolResult, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, p)
-	if f.err != nil {
-		return chain.CreatePoolResult{}, f.err
+	err, pool, delay := f.err, f.pool, f.delay
+	f.mu.Unlock()
+	time.Sleep(delay)
+	if err != nil {
+		return chain.CreatePoolResult{}, err
 	}
-	return chain.CreatePoolResult{Pool: f.pool, TxHash: common.HexToHash("0xabc"), Block: 42}, nil
+	return chain.CreatePoolResult{Pool: pool, TxHash: common.HexToHash("0xabc"), Block: 42}, nil
+}
+
+func (f *fakeCreator) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
 }
 
 type PoolCreateTestSuite struct {
@@ -227,6 +238,67 @@ func (s *PoolCreateTestSuite) TestPools_CreatePoolDuplicateRoomRefRefused() {
 			require.NoError(t, ps.repos.Pools.Upsert(ctx, &models.Pool{Address: addr, MarketID: marketHash.Hex(),
 				Leader: leaderAddr.Hex(), CreatedBlock: 51}))
 		}
+	})
+}
+
+func (s *PoolCreateTestSuite) TestPools_CreatePoolReservesRoomAtomically() {
+	s.WithTestDependencies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, svc := s.CreateService(t, dep)
+		workMan, dbPool := s.GetRepoDeps(ctx, svc)
+		ps := newPoolFixture(t, ctx, dbPool, workMan)
+		creator := &fakeCreator{pool: poolAddr, delay: 300 * time.Millisecond}
+		ps.svc.SetCreator(creator)
+		chatFake := chat.NewFake()
+		ps.svc.SetChat(chatFake)
+		profile := util.IDString()
+		_, err := ps.repos.Links.Link(ctx, profile, leaderAddr.Hex())
+		require.NoError(t, err)
+		chatFake.SetRoles("room-race", profile, []string{"owner"})
+		req := business.CreatePoolRequest{RoomRef: "room-race", MarketID: "S_USDC"}
+
+		// Two concurrent requests for one room: the reservation is taken
+		// inside the database before anything is sent, so exactly one
+		// transaction goes out and the other caller is told the room is taken.
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i := range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, errs[i] = ps.svc.CreatePool(ctx, profile, req)
+			}()
+		}
+		wg.Wait()
+		succeeded, taken := 0, 0
+		for _, e := range errs {
+			switch {
+			case e == nil:
+				succeeded++
+			case errors.Is(e, business.ErrAlreadyExists):
+				taken++
+			default:
+				t.Fatalf("unexpected error: %v", e)
+			}
+		}
+		require.Equal(t, 1, succeeded)
+		require.Equal(t, 1, taken)
+		require.Equal(t, 1, creator.callCount(), "only the reservation holder sends createPool")
+
+		// The reservation is released after success (the pool row now holds
+		// the room) and after a failed send, so a retry can proceed.
+		held, err := ps.repos.Reservations.Reserve(ctx, "room-race", util.IDString(), time.Minute)
+		require.NoError(t, err)
+		require.True(t, held, "no stale reservation lingers after the pool exists")
+		require.NoError(t, ps.repos.Reservations.Release(ctx, "room-race"))
+
+		failing := &fakeCreator{err: errors.New("node down")}
+		ps.svc.SetCreator(failing)
+		chatFake.SetRoles("room-fail", profile, []string{"owner"})
+		_, err = ps.svc.CreatePool(ctx, profile, business.CreatePoolRequest{RoomRef: "room-fail", MarketID: "S_USDC"})
+		require.ErrorIs(t, err, business.ErrChainUnavailable)
+		held, err = ps.repos.Reservations.Reserve(ctx, "room-fail", util.IDString(), time.Minute)
+		require.NoError(t, err)
+		require.True(t, held, "a failed send releases the room")
 	})
 }
 

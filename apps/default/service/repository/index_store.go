@@ -16,6 +16,8 @@ import (
 // together.
 type IndexWriter interface {
 	UpsertPool(ctx context.Context, p *models.Pool) error
+	// OrphanPool hides one pool and drops its room trust (room collision loser).
+	OrphanPool(ctx context.Context, address string) error
 	// OrphanPoolsCreatedFrom hides pools created at or after block instead of
 	// deleting them, so a verified room binding survives the re-index.
 	OrphanPoolsCreatedFrom(ctx context.Context, block uint64) error
@@ -86,6 +88,11 @@ func (w *indexWriter) UpsertPool(ctx context.Context, p *models.Pool) error {
 	return upsertPool(ctx, w.db, p)
 }
 
+func (w *indexWriter) OrphanPool(_ context.Context, address string) error {
+	return w.db.Table("pools").Where("address = ?", lowerAddr(address)).
+		Updates(map[string]any{"orphaned": true, "room_verified": false, colModifiedAt: time.Now()}).Error
+}
+
 func (w *indexWriter) OrphanPoolsCreatedFrom(_ context.Context, block uint64) error {
 	return w.db.Table("pools").Where("created_block >= ? AND orphaned = false", block).
 		Updates(map[string]any{"orphaned": true, colModifiedAt: time.Now()}).Error
@@ -146,14 +153,21 @@ func upsertPool(ctx context.Context, db *gorm.DB, p *models.Pool) error {
 	p.Address = lowerAddr(p.Address)
 	p.Leader = lowerAddr(p.Leader)
 	p.GenID(ctx)
-	// room_verified is deliberately not refreshed: only CreatePool sets it,
-	// and a pool re-indexed after a reorg keeps the binding it had.
+	// room_verified is bound to what was verified: it survives a re-index
+	// only while the pool keeps the room and leader it was verified with.
+	// Only CreatePool (then SetRoomVerified) ever sets it true.
+	assignments := clause.AssignmentColumns([]string{
+		"market_id", "leader", "room_ref", "created_block", "created_log_index", "orphaned",
+		"performance_fee_bps", "min_leader_skin_bps", "max_tvl_quote", "paused", colModifiedAt,
+	})
+	assignments = append(assignments, clause.Assignment{
+		Column: clause.Column{Name: "room_verified"},
+		Value: clause.Expr{SQL: "CASE WHEN pools.room_ref = EXCLUDED.room_ref AND pools.leader = EXCLUDED.leader " +
+			"THEN pools.room_verified ELSE false END"},
+	})
 	return db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "address"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"market_id", "leader", "room_ref", "created_block", "orphaned",
-			"performance_fee_bps", "min_leader_skin_bps", "max_tvl_quote", "paused", colModifiedAt,
-		}),
+		Columns:   []clause.Column{{Name: "address"}},
+		DoUpdates: assignments,
 	}).Create(p).Error
 }
 

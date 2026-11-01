@@ -31,5 +31,6 @@ func Migrate(ctx context.Context, dbManager datastore.Manager, migrationPath str
 		&models.WalletLink{},
 		&models.LinkNonce{},
 		&models.ChatFact{},
+		&models.RoomReservation{},
 	)
 }

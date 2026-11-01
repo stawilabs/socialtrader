@@ -83,10 +83,11 @@ func newPoolFixture(
 ) *poolFixture {
 	t.Helper()
 	repos := business.PoolRepos{
-		Pools:       repository.NewPoolRepository(ctx, dbPool, workMan),
-		Memberships: repository.NewPoolMembershipRepository(ctx, dbPool, workMan),
-		Navs:        repository.NewNavSnapshotRepository(ctx, dbPool, workMan),
-		Links:       repository.NewWalletLinkRepository(ctx, dbPool, workMan),
+		Pools:        repository.NewPoolRepository(ctx, dbPool, workMan),
+		Memberships:  repository.NewPoolMembershipRepository(ctx, dbPool, workMan),
+		Navs:         repository.NewNavSnapshotRepository(ctx, dbPool, workMan),
+		Links:        repository.NewWalletLinkRepository(ctx, dbPool, workMan),
+		Reservations: repository.NewRoomReservationRepository(ctx, dbPool, workMan),
 	}
 	preparer, err := chain.NewPreparer(testAddrs())
 	require.NoError(t, err)
