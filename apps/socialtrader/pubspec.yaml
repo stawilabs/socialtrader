@@ -40,6 +40,7 @@ dependencies:
   shared_preferences: ^2.5.5
   intl: ^0.20.3
   web: ^1.1.1
+  reown_appkit: ^1.9.0
 
 dev_dependencies:
   flutter_test:

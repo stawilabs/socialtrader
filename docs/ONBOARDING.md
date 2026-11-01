@@ -34,7 +34,22 @@ cd apps/socialtrader
 flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:18081
 ```
 
-Web signs with an injected wallet (MetaMask). Mobile and desktop are read-only until WalletConnect lands.
+Web signs with an injected wallet (MetaMask). Mobile and desktop sign over WalletConnect
+(Reown AppKit, `reown_appkit` 1.9.0) when the build carries a Reown cloud project id:
+
+```bash
+flutter run -d <device> \
+  --dart-define=API_BASE_URL=http://<host>:18081 \
+  --dart-define=WALLETCONNECT_PROJECT_ID=<your reown project id>
+```
+
+Without `WALLETCONNECT_PROJECT_ID` the app falls back to read-only (paste an address for portfolio views).
+The project id is build-time configuration: never commit one. The wallet returns to the app through the
+`org.stawi.socialtrader://wc` deep link, registered in `android/app/src/main/AndroidManifest.xml`; when an
+iOS target is added (`flutter create --platforms=ios .`), add the same scheme under `CFBundleURLTypes` and
+list the wallet schemes you want detected under `LSApplicationQueriesSchemes` in `ios/Runner/Info.plist`.
+`sendPrepared` asks the wallet to switch chains when the session is not on the transaction's `chainId`;
+only Sonic (146) and Sonic testnet (14601) are registered, so a local anvil chain stays web-only.
 
 ## Sonic testnet (chain id 14601)
 

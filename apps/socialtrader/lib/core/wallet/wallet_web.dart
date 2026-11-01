@@ -1,20 +1,31 @@
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:socialtrader/core/wallet/wallet_backend.dart';
+
 @JS('ethereum')
 external JSAny? get _ethereum;
 
-Future<String> platformConnect() async {
+JSObject _provider() {
   final eth = _ethereum;
   if (eth == null) {
     throw StateError('No injected wallet. Install MetaMask (or another EIP-1193 wallet).');
   }
-  final provider = eth as JSObject;
-  final args = [_request('eth_requestAccounts')].toJS;
-  final result = await provider.callMethod<JSPromise>('request'.toJS, args).toDart;
+  return eth as JSObject;
+}
+
+Future<JSAny?> _rpc(String method, [List<Object?>? params]) async {
+  final args = [_request(method, params)].toJS;
+  return _provider().callMethod<JSPromise>('request'.toJS, args).toDart;
+}
+
+Future<WalletAccount> platformConnect() async {
+  final result = await _rpc('eth_requestAccounts');
   final list = (result as JSArray).toDart;
   if (list.isEmpty) throw StateError('No accounts returned');
-  return (list.first as JSString).toDart;
+  final address = (list.first as JSString).toDart;
+  final chainHex = ((await _rpc('eth_chainId')) as JSString).toDart;
+  return WalletAccount(address: address, chainId: int.parse(chainHex.replaceFirst('0x', ''), radix: 16));
 }
 
 Future<String> platformSendTransaction({
@@ -24,17 +35,20 @@ Future<String> platformSendTransaction({
   required String value,
   required int chainId,
 }) async {
-  final eth = _ethereum;
-  if (eth == null) throw StateError('No injected wallet');
-  final provider = eth as JSObject;
-
-  final tx = <String, Object?>{'from': from, 'to': to, 'data': data, 'value': '0x0'};
-
-  final args = [
-    _request('eth_sendTransaction', [tx]),
-  ].toJS;
-  final result = await provider.callMethod<JSPromise>('request'.toJS, args).toDart;
+  final tx = <String, Object?>{'from': from, 'to': to, 'data': data, 'value': hexQuantity(value)};
+  final result = await _rpc('eth_sendTransaction', [tx]);
   return (result as JSString).toDart;
+}
+
+Future<String> platformPersonalSign({required String address, required String message}) async {
+  final result = await _rpc('personal_sign', [hexUtf8(message), address]);
+  return (result as JSString).toDart;
+}
+
+Future<void> platformSwitchChain(int chainId) async {
+  await _rpc('wallet_switchEthereumChain', [
+    {'chainId': '0x${chainId.toRadixString(16)}'},
+  ]);
 }
 
 JSObject _request(String method, [List<Object?>? params]) {
