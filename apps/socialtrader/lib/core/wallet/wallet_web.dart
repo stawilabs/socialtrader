@@ -15,8 +15,10 @@ JSObject _provider() {
 }
 
 Future<JSAny?> _rpc(String method, [List<Object?>? params]) async {
-  final args = [_request(method, params)].toJS;
-  return _provider().callMethod<JSPromise>('request'.toJS, args).toDart;
+  // EIP-1193: request takes one plain object {method, params}. callMethod takes the
+  // call's arguments positionally, so the request object is passed as-is (wrapping it
+  // in a list hands the provider an array, which MetaMask rejects as "Invalid request").
+  return _provider().callMethod<JSPromise>('request'.toJS, _request(method, params)).toDart;
 }
 
 Future<WalletAccount> platformConnect() async {

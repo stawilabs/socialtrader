@@ -97,6 +97,7 @@ make ci                                  # everything CI runs
 cd contracts && forge test               # 159 tests incl. vault and pool invariants (forge 1.8 counts each invariant suite once)
 go test ./... -race -count=1 -p 1        # needs Docker
 cd apps/socialtrader && flutter test
+cd apps/socialtrader && flutter test --platform chrome test/core/wallet/wallet_web_test.dart   # injected-wallet bridge, needs Chrome
 ```
 
 ## Publishing the protos (maintainers)

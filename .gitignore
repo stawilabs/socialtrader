@@ -50,3 +50,4 @@ WORK_STATE.md
 .ui-ci.log
 .contracts-ci.log
 .api.log
+.playwright-mcp/

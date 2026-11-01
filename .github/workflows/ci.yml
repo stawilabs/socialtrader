@@ -63,6 +63,8 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Flutter browser tests (injected wallet bridge)
+        run: flutter test --platform chrome test/core/wallet/wallet_web_test.dart
 
   e2e-revenue:
     runs-on: ubuntu-latest

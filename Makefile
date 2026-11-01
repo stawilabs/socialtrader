@@ -121,5 +121,9 @@ website-serve: website-sync-docs ## Hugo dev server :1313
 	cd $(ROOT)/website && hugo server -D --bind 0.0.0.0 --baseURL http://127.0.0.1:1313/
 
 .PHONY: ci
-ci: lint contracts-lint contracts-test test-race vulncheck openapi-validate ui-analyze ui-test ## Full CI gate: contracts, Go, Flutter
+ci: lint contracts-lint contracts-test test-race vulncheck openapi-validate ui-analyze ui-test ui-test-web ## Full CI gate: contracts, Go, Flutter
 	@echo "CI gate passed"
+
+.PHONY: ui-test-web
+ui-test-web: ## Flutter tests that need a browser (the injected-wallet bridge); CHROME_EXECUTABLE may point at Chrome
+	cd $(UI_DIR) && "$(FLUTTER)" test --platform chrome test/core/wallet/wallet_web_test.dart
