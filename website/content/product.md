@@ -39,7 +39,7 @@ SocialTrader is a **Sonic-native social trading platform** where execution and s
 ### Discover
 
 - Live market ticker and book  
-- Trader cards and “Mimic” CTAs (copy execution gated until StrategyPool)  
+- Trading groups: pool cards with on-chain NAV return, drawdown and finality badge  
 - Trust badges: on-chain settlement, non-custodial, fee transparency  
 
 ### Integrate

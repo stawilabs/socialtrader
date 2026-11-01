@@ -1,144 +1,89 @@
 # Architecture
 
-Professional modular layout for **scale, multi-market growth, and platform reuse**
-(profile, auth, notifications, payments, chat).
-
-## Principles
-
-1. **On-chain settlement is the source of trading truth** (CLOB + vault).
-2. **Off-chain social / identity / chat / notifications** plug in via ports — no hard coupling.
-3. **Three-layer Go services**: handlers → business → repository/chain (Frame-compatible).
-4. **Multi-market by construction**: one `OrderBook` per pair; catalog is data, not code.
-5. **Non-custodial**: API prepares calldata; wallets sign; never custody user keys.
+Three layers, one source of truth: settlement is on chain, the service only reads the chain and prepares calldata, and the chat application is the member-facing surface.
 
 ## System context
 
 ```text
-┌─────────────────────────────────────────────────────────────┐
-│  Flutter (single codebase: web / mobile / desktop)           │
-└───────────────────────────┬─────────────────────────────────┘
-                            │ HTTPS /v1/*
-┌───────────────────────────▼─────────────────────────────────┐
-│  Go modular monolith (services/api)                           │
-│  handlers → business → repository | chain readers             │
-│  platform ports: Auth | Profile | Notify | Payments | Chat    │
-└───────┬─────────────────┬───────────────────┬───────────────┘
-        │                 │                   │
-   Sonic CLOB        PostgreSQL*         NATS* / Valkey*
-   + StrategyPool    (indexer later)     (events later)
-   (multi-market)
-
-* Wired when Frame/datastore enabled; LP-1.0 can run chain-direct.
+┌──────────────────────────────┐        ┌──────────────────────────────────┐
+│ Chat app (stawilabs/chat,    │ Connect│ socialtrader service (Go, Frame) │
+│ feat/socialtrader module)    │◄──────►│ apps/default                     │
+│ join / leave / leader sheets │        │ indexer · chat link · SIWE links │
+└──────────────┬───────────────┘        │ CreatePool (pool-creator key)    │
+               │ wallet signs           └────────┬───────────┬─────────────┘
+               ▼                                 │ eth_call  │ Postgres
+┌──────────────────────────────┐                 │ getLogs   ▼
+│ Flutter terminal             │                 │      pools, memberships,
+│ apps/socialtrader (web sign) │                 │      events, nav snapshots,
+└──────────────┬───────────────┘                 │      fills, wallet links
+               │ wallet signs                    │
+               ▼                                 ▼
+┌───────────────────────────────────────────────────────────────────────────┐
+│ Sonic: PoolFactory → StrategyPool ─(as trader)─► OrderBook ─► AssetVault   │
+│        FeeRouter · MarketFactory · MarketRegistry · FeatureGate · Timelock │
+└───────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Go package layout (golang-patterns)
+Chat ⇄ service: the chat service publishes a durable `chat.room.event.published` fact for bound rooms (member added or removed); the service posts pool cards back as a service principal. See [PLATFORM_INTEGRATION.md](PLATFORM_INTEGRATION.md).
+
+## Principles
+
+1. On-chain settlement is the only source of trading truth; the service never holds user keys and holds exactly one key of its own, which can only create pools.
+2. The pool is the trader. Members hold shares; the leader's orders are placed by the `StrategyPool` contract, so gas is independent of member count.
+3. Every off-chain fact that influences a decision is idempotent and reorg-aware: events keyed by `(chain, tx, log index)`, rewinds recompute derived rows, `finalized` only behind the reorg depth.
+4. Room ↔ pool binding is server-side and leader-verified; user-writable metadata is never trusted.
+5. Layering per Frame: handlers → business → repository, infrastructure only through Frame managers.
+
+## On-chain
+
+| Contract | Role |
+|----------|------|
+| `AssetVault` | Three-bucket escrow (free / reserved / claimable), market-scoped operators, `OPERATOR_ADMIN_ROLE` held only by `MarketFactory` and governance, `forceRelease` for revoked markets |
+| `OrderBook` | Price-time CLOB; bounded fills per tx, O(1) cancel, exact reserve tracking, hinted insertion, self-trade skip that terminates |
+| `MarketFactory` / `MarketRegistry` | List markets, scope operators, params and pause flags |
+| `FeeRouter` | Taker / maker bps, protocol fee withdrawal to treasury |
+| `StrategyPool` | Shares over NAV (quote buckets + base marked at last trade less 50 bps), permit deposits, redeem queue, permissionless inventory sale after 24 h, HWM performance fee, leader skin floor, pause / cap / leader replacement by governance |
+| `PoolFactory` | `POOL_CREATOR_ROLE` creates one pool per room ref behind `FEATURE_STRATEGY_POOL` |
+| `FeatureGate` | Settlement-affecting flags |
+| `TimelockController` | Holds every admin role in production; the deployer keeps only the proposer role |
+
+## Service (`apps/default`)
 
 ```text
-services/api/
-  cmd/api/                 # process entry (Frame service later)
-  internal/
-    handlers/              # HTTP only — validation, status codes
-    business/              # domain orchestration
-    repository/            # market catalog (+ future BaseRepository)
-    models/                # domain types
-    chain/                 # eth_call + ABI encode (adapter)
-    platform/              # ports for shared platform services
-    flags/                 # UX feature flags
-  openapi/                 # public contract
+cmd/            Frame bootstrap, setup mode (migrations, permission registration)
+config/         env-tagged config; mem:// queues refused when deployed
+service/app     Connect server, interceptors, CORS, rate limiter, readiness (DB + chain)
+service/handlers  MarketService, PoolService, TradingService, LinkService, agent discovery JSON
+service/business  markets, trading (prepare), pools (queries, performance, CreatePool), indexer, chat link, cards, links (SIWE)
+service/repository  datastore.BaseRepository per model; transactional IndexStore
+service/queues    chat.room.event.published subscriber
+service/events    pool.event.indexed → cards
+service/chat      ChatService client (Poster) + fake
+pkg/chain       read-only chain access, ABIs, calldata preparer, redacted RPC errors, pool-creator signer
+pkg/httpx       exact CORS, proxy-aware bounded rate limiter
 ```
 
-### Layer rules
+Data: Postgres tables `markets`, `pools`, `pool_memberships`, `pool_events`, `nav_snapshots`, `fills`, `wallet_links`, `link_nonces`, `chat_facts`, `index_cursors`.
 
-| Layer | May depend on | Must not |
-|-------|---------------|----------|
-| handlers | business, flags, DTOs | chain ethclient, raw SQL |
-| business | repository, platform, chain preparer | HTTP |
-| repository | models, DB/config | business rules |
-| platform | external SDKs only behind interface | trading logic |
+## Clients
 
-### Frame / Antinvestor alignment
+- **Chat app module** (`stawilabs/chat`, `ui/lib/features/socialtrader`): the member experience.
+- **Terminal** (`apps/socialtrader`): groups browser, pool detail with join / redeem and the leader panel, direct trading, portfolio. Web signs with an injected wallet; mobile is read-only until WalletConnect.
+- **Agents**: `GET /v1/agent` discovery, then the same Connect procedures.
 
-| Concern | Target integration |
-|---------|-------------------|
-| Service lifecycle | `frame.v2` service + health |
-| Logging | `util.Log(ctx)` (slog used until Frame entrypoint) |
-| Datastore | `datastore.BaseRepository` for market catalog / indexer tables |
-| Cache | Valkey via `cache.Manager` for book snapshots |
-| Queue | NATS JetStream for indexer → leaderboard → notifier |
-| Auth | `security` + common interceptors; `platform.AuthPort` |
-| Profile | antinvestor profile Connect → `platform.ProfilePort` |
-| Notifications | antinvestor notification → `platform.NotificationPort` |
-| Chat | stawilabs/chat gateway → `platform.ChatPort` |
-| Payments | on-ramp only (never vault keys) → `platform.PaymentPort` |
+## Reliability and security levers
 
-LP-1.0 ships **Noop** implementations so trading runs standalone. Swap implementations without changing `business.TradingService`.
+| Mechanism | Where |
+|-----------|-------|
+| Vault solvency and pool share invariants | Foundry invariant suites |
+| Market pause, TVL caps, pool pause, leader replacement | on chain, governance |
+| Fill cap per tx, dust cancel, hinted insertion | `OrderBook` |
+| Reorg rewind with derived-state recompute, atomic cursor | indexer |
+| Readiness = Postgres + chain RPC | `/readyz` |
+| Exact CORS, proxy-aware rate limit with hard visitor cap | `pkg/httpx` |
+| No credentials in errors or logs | `chain.RPCError`, handler error mapping |
+| OpenTelemetry via Frame's Connect interceptor | metrics and traces by procedure |
 
-## Group pools (StrategyPool)
+## Related
 
-A chat group trades as one on-chain identity. `PoolFactory.createPool` (callers holding `POOL_CREATOR_ROLE`,
-behind `FEATURE_STRATEGY_POOL`) deploys one `StrategyPool` per group and market. Members deposit quote and
-receive shares; the pool itself holds the funds in `AssetVault` and the leader places orders on the
-`OrderBook` through it, so the vault needs no new roles and gas does not grow with member count. NAV is the
-pool's quote buckets plus base inventory marked at the book's last trade price less 50 bps. Redeems pay from
-free quote or queue until inventory is sold; after 24 hours anyone may sell inventory for the queue.
-Governance (the pool admin, set by the factory to the timelock) can pause, cap TVL, lower the fee and
-replace the leader while paused. Design: `docs/superpowers/specs/2026-11-01-group-pool-trading-design.md` §5.
-
-## Multi-market model
-
-See **[MULTI_MARKET.md](./MULTI_MARKET.md)**.
-
-- On-chain: `MarketFactory.createMarket` → new `OrderBook` + `MarketRegistry` row.
-- Off-chain: `MarketRepository.Upsert` / addresses.json markets map.
-- API: `GET /v1/markets`, `GET /v1/markets/{id}/book`, prepare with `market` param.
-
-## Reliability
-
-| Mechanism | Status |
-|-----------|--------|
-| Vault solvency invariants | Foundry |
-| Market-scoped reserves / operators | On-chain (no cross-book debit) |
-| Taker-pays fee incidence | On-chain settleFill |
-| Non-custodial prepare-tx | Enforced |
-| Market pause / TVL caps | On-chain |
-| Pool share accounting, payout bound, vault solvency under pool trading | Foundry invariants |
-| Stranded reserves after operator revoke | `AssetVault.forceRelease` (governance only) |
-| Feature flags | API + FeatureGate (matching gated) |
-| Graceful shutdown | API main |
-| Structured JSON logs | slog |
-| Prometheus `/metrics` | Live |
-| Readyz = live RPC | Live |
-| Solvency poll `/v1/system/solvency` | Live |
-| Fill indexer + leaderboard | In-process log poller |
-| Rate limit + max body | Middleware |
-| CORS / timeouts | API server |
-| Per-market RPC readers | Isolated eth_call; no cross-market fallback |
-
-## Security boundaries
-
-```text
-User wallet ──sign──► OrderBook / AssetVault (Sonic)
-     ▲
-     │ prepare calldata only
-API ─┘
-
-Platform auth ──► session / profile (off-chain)
-Chat / Notify ──► side channels (never move vault funds)
-Payments ──► fiat on-ramp to user wallet (not protocol custody)
-```
-
-## Extensibility checklist (new capability)
-
-1. Prefer **new market** via factory (not fork contracts).
-2. Prefer **new port method** under `platform/` for cross-service features.
-3. Prefer **feature flag** before removing stubs.
-4. Prefer **event on NATS** before synchronous cross-service calls.
-5. Document in `docs/` and OpenAPI before shipping clients.
-
-## Related docs
-
-- [MULTI_MARKET.md](./MULTI_MARKET.md)
-- [PLATFORM_INTEGRATION.md](./PLATFORM_INTEGRATION.md)
-- [ONBOARDING.md](./ONBOARDING.md)
-- [DESIGN.md](./DESIGN.md) (product + protocol design freeze)
-- [runbooks/](./runbooks/)
+[DESIGN.md](DESIGN.md) (original design), [superpowers/specs](superpowers/specs/) (group pool trading design), [GOVERNANCE_AND_OPS.md](GOVERNANCE_AND_OPS.md), [API.md](API.md).
