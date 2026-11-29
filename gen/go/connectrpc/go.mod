@@ -8,7 +8,7 @@ replace buf.build/gen/go/stawi/socialtrader/protocolbuffers/go => ../protocolbuf
 
 require (
 	buf.build/gen/go/stawi/socialtrader/protocolbuffers/go v0.0.0-00010101000000-000000000000
-	connectrpc.com/connect/v2 v2.0.1
+	connectrpc.com/connect/v2 v2.0.2
 )
 
 require (
