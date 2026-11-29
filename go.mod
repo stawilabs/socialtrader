@@ -14,7 +14,7 @@ require (
 	connectrpc.com/otelconnect v0.12.0
 	github.com/antinvestor/common/v3 v3.0.1
 	github.com/ethereum/go-ethereum v1.17.10
-	github.com/pitabwire/frame/v3 v3.0.3
+	github.com/pitabwire/frame/v3 v3.0.4
 	github.com/pitabwire/util v0.9.1
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
