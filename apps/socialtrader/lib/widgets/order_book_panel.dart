@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:socialtrader/core/api/api_client.dart';
 import 'package:socialtrader/core/theme.dart';
 import 'package:socialtrader/widgets/section_header.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:socialtrader/core/format.dart';
 import 'package:socialtrader/core/theme.dart';
@@ -214,9 +214,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     final wallet = context.read<WalletService>();
     final token = _tokenAddress(state);
     if (token == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Token address missing — market catalog not loaded')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Token address missing — market catalog not loaded')));
       return;
     }
     setState(() => busy = true);

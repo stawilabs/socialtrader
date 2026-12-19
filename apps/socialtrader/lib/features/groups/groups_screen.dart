@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:socialtrader/core/theme.dart';
 import 'package:socialtrader/features/app_state.dart';
@@ -21,9 +21,8 @@ class GroupsScreen extends StatelessWidget {
         children: [
           Text(
             'Trading groups',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.3),
+            style: Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.3),
           ),
           const SizedBox(height: 6),
           const Text(
@@ -71,9 +70,9 @@ class GroupsScreen extends StatelessWidget {
                 child: PoolCard(
                   pool: p,
                   performance: state.performances[p.address],
-                  onOpen: () => Navigator.of(
-                    context,
-                  ).push(MaterialPageRoute<void>(builder: (_) => PoolScreen(address: p.address))),
+                  onOpen: () =>
+                      Navigator.of(context)
+                          .push(MaterialPageRoute<void>(builder: (_) => PoolScreen(address: p.address))),
                 ),
               ),
             ),

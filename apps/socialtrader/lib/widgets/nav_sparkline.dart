@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:socialtrader/core/api/api_client.dart';
 
 /// Minimal line chart of NAV per share. Draws nothing meaningful with fewer than two points.
