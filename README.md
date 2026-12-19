@@ -69,4 +69,4 @@ make e2e-revenue # end-to-end on Anvil
 
 ## License
 
-Proprietary — Stawi Labs.
+[Apache License 2.0](LICENSE)

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.28;
 
 /// @dev Optional post-match hook. Implementations MUST be gas-bounded and non-reverting preferred.
