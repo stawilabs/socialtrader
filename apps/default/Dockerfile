@@ -2,7 +2,7 @@ ARG TARGETOS
 ARG TARGETARCH
 
 # ---------- Builder ----------
-FROM --platform=$BUILDPLATFORM golang:1.26.10 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
